@@ -486,6 +486,10 @@ func (u *ui) applyStatus(st clip.Status) {
 		u.statusLabel.SetLabel("Saving clip...")
 		u.statusLabel.RemoveCssClass("error")
 		u.statusLabel.AddCssClass("dim-label")
+	} else if !st.Healthy {
+		u.statusLabel.SetLabel("Starting recorder...")
+		u.statusLabel.RemoveCssClass("error")
+		u.statusLabel.AddCssClass("dim-label")
 	} else {
 		u.statusLabel.SetLabel("Recording (buffer ready) · " + st.Hotkey)
 		u.statusLabel.RemoveCssClass("error")

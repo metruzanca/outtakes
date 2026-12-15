@@ -116,7 +116,7 @@ Inside the Flatpak these follow the sandbox home under `~/.var/app/io.github.met
 
 - `clipd` (no GTK) owns the StatusNotifierItem tray, the `gpu-screen-recorder` child, the evdev hotkey listener, clip finalization, library operations, ffmpeg jobs, S3 uploads, autostart, and the D-Bus API.
 - `clip` is a puregotk GTK4 application that talks to `clipd` over the session bus, plays clips with `GtkMediaFile` and `GtkMediaControls`, and shows the library and settings. It launches `clipd` automatically if absent.
-- Capture uses GSR's IPC socket (`-ipc`) and `gsr-cli save-replay <seconds>`, which waits for the flush and prints the saved path. `clip` finalizes the raw file with `ffmpeg` in a single pass: video copied, derived Mix AAC track added first, source tracks copied with their names, H.264/AAC MP4 with faststart.
+- Capture uses GSR's IPC socket (`-ipc`) and `gsr-cli save-replay <seconds>`, which waits for the flush and prints the saved path. Because GSR saves a little more than the requested window for keyframe alignment, `clipd` finalizes the raw file with `ffmpeg` in one pass: it cuts the last configured seconds exactly (NVENC first, libx264 fallback when trimming is needed), adds the derived Mix AAC track as track 1, and preserves the source tracks with their names in an H.264/AAC MP4 with faststart. Short buffers that need no cut keep their video stream copied without re-encoding.
 - Trim uses `ffmpeg` to re-encode exact ranges, trying `h264_nvenc` and falling back to `libx264`, preserving all audio tracks.
 - Share encoding and upload run asynchronously in `clipd`; the UI polls clip state every second.
 

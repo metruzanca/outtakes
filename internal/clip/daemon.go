@@ -392,7 +392,7 @@ func (d *Daemon) saveClipJob(now time.Time) {
 	stem := NewClipStem(clipsDir, now, game)
 	finalName := stem + ".mp4"
 	finalPath := filepath.Join(clipsDir, finalName)
-	info, err := FinalizeClip(d.ctx, raw, finalPath, TrackNames(cfg.Audio))
+	info, err := FinalizeClip(d.ctx, raw, finalPath, TrackNames(cfg.Audio), float64(cfg.Recording.ClipSeconds))
 	if err != nil {
 		d.setLastClipError("Could not finalize clip: " + err.Error())
 		return

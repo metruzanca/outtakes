@@ -70,6 +70,15 @@ func ProbeMedia(ctx context.Context, path string) (MediaInfo, error) {
 			audioN++
 			title := strings.TrimSpace(stream.Tags["title"])
 			if title == "" {
+				handler := strings.TrimSpace(stream.Tags["handler_name"])
+				if handler != "" && handler != "SoundHandler" {
+					title = handler
+				}
+			}
+			if title == "" {
+				title = strings.TrimSpace(stream.Tags["name"])
+			}
+			if title == "" {
 				title = fmt.Sprintf("Audio %d", audioN)
 			}
 			info.Tracks = append(info.Tracks, title)
@@ -96,6 +105,13 @@ func runFFmpeg(ctx context.Context, args ...string) error {
 		return fmt.Errorf("ffmpeg: %w: %s", err, summarizeStderr(stderr.String()))
 	}
 	return nil
+}
+
+func audioTitleArgs(index int, title string) []string {
+	return []string{
+		fmt.Sprintf("-metadata:s:a:%d", index), "title=" + title,
+		fmt.Sprintf("-metadata:s:a:%d", index), "handler_name=" + title,
+	}
 }
 
 func runFFmpegEncoderFallback(ctx context.Context, build func(nvenc bool) []string) error {
@@ -158,10 +174,12 @@ func WaitForFinalizedFile(ctx context.Context, path string, maxWait, inactivity 
 	return MediaInfo{}, fmt.Errorf("timed out waiting for %s", filepath.Base(path))
 }
 
-// FinalizeClip writes dst from GSR's raw replay file: video is copied, track 1
-// becomes a derived mix of every source track, and the individual source tracks
-// follow it with their names preserved.
-func FinalizeClip(ctx context.Context, src, dst string, sourceNames []string) (MediaInfo, error) {
+// FinalizeClip writes dst from GSR's raw replay file. When trimSeconds is
+// positive and the raw file is longer, the last trimSeconds are cut with an
+// exact re-encode (NVENC first, libx264 fallback). Track 1 becomes a derived
+// mix of every source track, and the individual source tracks follow it with
+// their names preserved.
+func FinalizeClip(ctx context.Context, src, dst string, sourceNames []string, trimSeconds float64) (MediaInfo, error) {
 	srcInfo, err := ProbeMedia(ctx, src)
 	if err != nil {
 		return MediaInfo{}, err
@@ -172,25 +190,29 @@ func FinalizeClip(ctx context.Context, src, dst string, sourceNames []string) (M
 	tmp := dst + ".tmp.mp4"
 	defer os.Remove(tmp)
 
-	if srcInfo.AudioStreams == 0 {
-		if err := runFFmpeg(ctx, "-hide_banner", "-loglevel", "error",
-			"-i", src, "-map", "0:v:0?", "-map", "0:a?", "-c", "copy",
-			"-movflags", "+faststart", "-y", tmp); err != nil {
-			return MediaInfo{}, err
+	trim := trimSeconds > 0 && srcInfo.Duration > trimSeconds+0.25
+	start := 0.0
+	if trim {
+		start = srcInfo.Duration - trimSeconds
+		if start < 0 {
+			start = 0
 		}
-	} else {
-		n := srcInfo.AudioStreams
-		names := make([]string, n)
-		for i := 0; i < n; i++ {
-			switch {
-			case i < len(sourceNames) && sourceNames[i] != "":
-				names[i] = sourceNames[i]
-			case i < len(srcInfo.Tracks) && srcInfo.Tracks[i] != "":
-				names[i] = srcInfo.Tracks[i]
-			default:
-				names[i] = fmt.Sprintf("Source %d", i+1)
-			}
+	}
+
+	n := srcInfo.AudioStreams
+	names := make([]string, n)
+	for i := 0; i < n; i++ {
+		switch {
+		case i < len(sourceNames) && sourceNames[i] != "":
+			names[i] = sourceNames[i]
+		case i < len(srcInfo.Tracks) && srcInfo.Tracks[i] != "":
+			names[i] = srcInfo.Tracks[i]
+		default:
+			names[i] = fmt.Sprintf("Source %d", i+1)
 		}
+	}
+	var mixFilter string
+	if n > 0 {
 		var filter strings.Builder
 		for i := 0; i < n; i++ {
 			fmt.Fprintf(&filter, "[0:a:%d]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a%d];", i, i)
@@ -199,17 +221,56 @@ func FinalizeClip(ctx context.Context, src, dst string, sourceNames []string) (M
 			fmt.Fprintf(&filter, "[a%d]", i)
 		}
 		fmt.Fprintf(&filter, "amix=inputs=%d:normalize=1:dropout_transition=0[mix]", n)
+		mixFilter = filter.String()
+	}
 
+	if trim {
+		build := func(nvenc bool) []string {
+			args := []string{"-hide_banner", "-loglevel", "error",
+				"-ss", strconv.FormatFloat(start, 'f', 3, 64),
+				"-i", src,
+				"-t", strconv.FormatFloat(trimSeconds, 'f', 3, 64),
+			}
+			if n > 0 {
+				args = append(args, "-filter_complex", mixFilter,
+					"-map", "0:v:0?", "-map", "[mix]", "-map", "0:a?",
+					"-c:a:0", "aac", "-b:a:0", "192k")
+				args = append(args, audioTitleArgs(0, "Mix")...)
+				for i := 1; i <= n; i++ {
+					args = append(args, fmt.Sprintf("-c:a:%d", i), "aac", fmt.Sprintf("-b:a:%d", i), "192k")
+					args = append(args, audioTitleArgs(i, names[i-1])...)
+				}
+			} else {
+				args = append(args, "-map", "0:v:0?", "-map", "0:a?")
+			}
+			if nvenc {
+				args = append(args, "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "18", "-b:v", "0")
+			} else {
+				args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18")
+			}
+			args = append(args, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", tmp)
+			return args
+		}
+		if err := runFFmpegEncoderFallback(ctx, build); err != nil {
+			return MediaInfo{}, err
+		}
+	} else if n == 0 {
+		if err := runFFmpeg(ctx, "-hide_banner", "-loglevel", "error",
+			"-i", src, "-map", "0:v:0?", "-map", "0:a?", "-c", "copy",
+			"-movflags", "+faststart", "-y", tmp); err != nil {
+			return MediaInfo{}, err
+		}
+	} else {
 		args := []string{"-hide_banner", "-loglevel", "error", "-i", src,
-			"-filter_complex", filter.String(),
+			"-filter_complex", mixFilter,
 			"-map", "0:v:0?", "-map", "[mix]", "-map", "0:a?",
 			"-c:v", "copy",
 			"-c:a:0", "aac", "-b:a:0", "192k",
-			"-metadata:s:a:0", "title=Mix",
 		}
+		args = append(args, audioTitleArgs(0, "Mix")...)
 		for i := 1; i <= n; i++ {
 			args = append(args, fmt.Sprintf("-c:a:%d", i), "copy")
-			args = append(args, fmt.Sprintf("-metadata:s:a:%d", i), "title="+names[i-1])
+			args = append(args, audioTitleArgs(i, names[i-1])...)
 		}
 		args = append(args, "-movflags", "+faststart", "-y", tmp)
 		if err := runFFmpeg(ctx, args...); err != nil {
@@ -261,7 +322,7 @@ func TrimExact(ctx context.Context, src, dst string, start, end float64, info Me
 		}
 		args = append(args, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k")
 		for i, title := range info.Tracks {
-			args = append(args, fmt.Sprintf("-metadata:s:a:%d", i), "title="+title)
+			args = append(args, audioTitleArgs(i, title)...)
 		}
 		args = append(args, "-movflags", "+faststart", "-y", tmp)
 		return args

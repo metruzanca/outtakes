@@ -91,8 +91,8 @@ func startTray(onShow, onSave, onQuit func()) (*tray, error) {
 		onShow:  onShow,
 		onSave:  onSave,
 		onQuit:  onQuit,
-		healthy: true,
-		detail:  "Recording (buffer ready)",
+		healthy: false,
+		detail:  "Starting recorder...",
 	}
 	if err := t.export(); err != nil {
 		conn.Close()
