@@ -99,3 +99,19 @@ func TestNormalizeKeyName(t *testing.T) {
 		t.Fatalf("F9 key code = %d, %v", code, ok)
 	}
 }
+
+func TestExtraTracksInline(t *testing.T) {
+	tracks, err := ParseExtraTracksInline("Steam=app:steam; Music=spotify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tracks) != 2 || tracks[0].Name != "Steam" || tracks[0].App != "steam" || tracks[1].App != "spotify" {
+		t.Fatalf("tracks = %+v", tracks)
+	}
+	if got := FormatExtraTracksInline(tracks); got != "Steam=steam; Music=spotify" {
+		t.Fatalf("formatted = %q", got)
+	}
+	if _, err := ParseExtraTracksInline("broken"); err == nil {
+		t.Fatal("expected error")
+	}
+}

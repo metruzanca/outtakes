@@ -3,6 +3,9 @@ module github.com/metruzanca/clip
 go 1.27
 
 require (
+	codeberg.org/puregotk/puregotk v0.0.0-20261003054014-d92056b0aa41
 	github.com/godbus/dbus/v5 v5.2.4
 	golang.org/x/sys v0.27.0
 )
+
+require codeberg.org/puregotk/purego v0.0.0-20260224095105-2513c838cb80 // indirect

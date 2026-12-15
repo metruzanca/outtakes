@@ -242,3 +242,6 @@ func (c *rpcClient) SetSettings(update SettingsUpdate) error {
 func (c *rpcClient) Quit() error {
 	return c.obj.Call(DaemonIface+".Quit", 0).Err
 }
+
+// Client is the exported name for the daemon RPC client used by the UI.
+type Client = rpcClient

@@ -1,6 +1,7 @@
 package clip
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -72,4 +73,39 @@ func TrackNames(cfg AudioConfig) []string {
 		names = append(names, track.Name)
 	}
 	return names
+}
+
+// ParseExtraTracksInline parses "Name=app; Name2=app2" from Settings.
+func ParseExtraTracksInline(text string) ([]ExtraTrack, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return []ExtraTrack{}, nil
+	}
+	var out []ExtraTrack
+	for _, part := range strings.Split(text, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, app, ok := strings.Cut(part, "=")
+		name = strings.TrimSpace(name)
+		app = sanitizeAppName(app)
+		if !ok || name == "" || app == "" {
+			return nil, fmt.Errorf("extra track %q must be Name=app", part)
+		}
+		out = append(out, ExtraTrack{Name: name, App: app})
+	}
+	return out, nil
+}
+
+// FormatExtraTracksInline renders extra tracks for the Settings entry.
+func FormatExtraTracksInline(tracks []ExtraTrack) string {
+	parts := make([]string, 0, len(tracks))
+	for _, t := range tracks {
+		if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.App) == "" {
+			continue
+		}
+		parts = append(parts, strings.TrimSpace(t.Name)+"="+sanitizeAppName(t.App))
+	}
+	return strings.Join(parts, "; ")
 }

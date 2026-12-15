@@ -133,3 +133,16 @@ func TestScanLocalProcessesFindsSelf(t *testing.T) {
 	}
 	_ = filepath.Separator
 }
+
+func TestCustomGamesInline(t *testing.T) {
+	games, err := ParseCustomGamesInline("My Game | mygame, MyGame.exe; Other | other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(games) != 2 || games[0].Name != "My Game" || games[1].Matches[0] != "other" {
+		t.Fatalf("games = %+v", games)
+	}
+	if got := FormatCustomGamesInline(games); got != "My Game | mygame, MyGame.exe; Other | other" {
+		t.Fatalf("formatted = %q", got)
+	}
+}

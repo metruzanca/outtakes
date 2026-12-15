@@ -274,3 +274,35 @@ func FormatCustomGames(games []CustomGame) string {
 	}
 	return b.String()
 }
+
+// ParseCustomGamesInline parses the single-line Settings form where entries
+// are separated by semicolons: "Name | match1, match2; Other | match3".
+func ParseCustomGamesInline(text string) ([]CustomGame, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return []CustomGame{}, nil
+	}
+	var sb strings.Builder
+	for _, part := range strings.Split(text, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		sb.WriteString(part)
+		sb.WriteString("\n")
+	}
+	return ParseCustomGames(sb.String())
+}
+
+// FormatCustomGamesInline renders custom games for the single-line Settings
+// entry.
+func FormatCustomGamesInline(games []CustomGame) string {
+	lines := strings.Split(strings.TrimSpace(FormatCustomGames(games)), "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "; ")
+}
