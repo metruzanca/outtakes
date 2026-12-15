@@ -1,0 +1,15 @@
+# 0001: Split the tray daemon and GTK UI into two processes
+
+## Context
+
+Clip must keep recording and the tray indicator available while the window is closed, just like Overheard. Embedding GTK and GStreamer in the recorder process would keep their memory alive while only the tray is needed, and closing the window could not release GTK resources.
+
+## Decision
+
+Build two binaries: `clipd` owns the StatusNotifierItem tray, the recorder child, hotkeys, library operations and uploads without importing GTK; `clip` is a GTK4/puregotk client that talks to `clipd` over D-Bus. Launching the desktop entry starts `clipd` if absent and opens `clip`. Closing `clip` exits only the UI. Quit from the tray stops GSR and exits `clipd`. If no tray is available, closing the window also quits the daemon so no invisible recording is left behind.
+
+## Consequences
+
+- Closing the window releases GTK/GStreamer memory while recording continues.
+- RPC and state live in JSON-over-D-Bus strings, matching the simple pattern used by Overheard.
+- Two binaries need packaging in both Nix and Flatpak.

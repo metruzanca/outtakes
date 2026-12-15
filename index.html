@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Clip</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.55; }
+      pre { background: #f4f4f4; padding: 1rem; overflow-x: auto; }
+      code { font-family: ui-monospace, monospace; }
+    </style>
+  </head>
+  <body>
+    <h1>Clip</h1>
+    <p>Instant-replay game clipping for Linux with multi-track audio and S3 sharing.</p>
+    <h2>Install from Flathub source</h2>
+    <pre>flatpak remote-add --if-not-exists --user clip https://metruzanca.github.io/clip/io.github.metruzanca.Clip.flatpakrepo
+flatpak install --user clip io.github.metruzanca.Clip</pre>
+    <p>The Flatpak uses host <code>gpu-screen-recorder</code>, <code>gsr-cli</code>, <code>ffmpeg</code> and <code>pw-play</code> through <code>flatpak-spawn --host</code>.</p>
+    <h2>Nix</h2>
+    <pre>nix run github:metruzanca/clip</pre>
+    <p><a href="https://github.com/metruzanca/clip">Source code</a></p>
+  </body>
+</html>

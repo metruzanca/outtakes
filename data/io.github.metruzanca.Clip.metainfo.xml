@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.metruzanca.Clip</id>
+  <name>Clip</name>
+  <summary>Instant-replay game clipping with multi-track audio</summary>
+
+  <description>
+    <p>
+      Clip saves the last 30 seconds of screen capture with a single hotkey.
+      It records continuously through gpu-screen-recorder while running, keeps
+      a replay buffer in memory, and saves a clip on F9 or from the tray.
+    </p>
+    <p>
+      Clips automatically tag the running game, keep separate microphone, game
+      and Discord audio tracks plus a mixed track for playback, and let you
+      trim non-destructively and share lower-quality copies through an
+      S3-compatible server. Clips and metadata stay on your machine.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.metruzanca.Clip.desktop</launchable>
+
+  <url type="homepage">https://github.com/metruzanca/clip</url>
+  <url type="bugtracker">https://github.com/metruzanca/clip/issues</url>
+
+  <developer id="io.github.metruzanca">
+    <name>Metru</name>
+  </developer>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Recorder</category>
+  </categories>
+
+  <keywords>
+    <keyword>clip</keyword>
+    <keyword>recording</keyword>
+    <keyword>game</keyword>
+    <keyword>replay</keyword>
+    <keyword>capture</keyword>
+  </keywords>
+
+  <provides>
+    <binary>clip</binary>
+    <binary>clipd</binary>
+  </provides>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-15">
+      <description>
+        <p>Initial release: continuous replay capture, game tags, multi-track audio, trim, share presets and S3 upload.</p>
+      </description>
+    </release>
+  </releases>
+</component>

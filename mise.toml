@@ -1,0 +1,114 @@
+[tools]
+go = "1.27.5"
+
+[tasks.check]
+description = "Format, vet and test the module, and validate metadata"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+nix-shell --run '
+set -eu
+go_files=$(git ls-files --cached --others --exclude-standard "*.go")
+if [ -n "$go_files" ]; then
+  unformatted=$(printf "%s\n" "$go_files" | xargs -r gofmt -l)
+  if [ -n "$unformatted" ]; then
+    printf "%s\n" "$unformatted"
+    exit 1
+  fi
+fi
+appstreamcli validate --no-net data/io.github.metruzanca.Clip.metainfo.xml
+adr_numbers=$(ls docs/adr 2>/dev/null | sed -nE "s/^([0-9]{4}[a-z]?)-.*/\1/p")
+dups=$(printf "%s\n" "$adr_numbers" | sort | uniq -d)
+if [ -n "$dups" ]; then
+  printf "duplicate ADR numbers: %s\n" "$dups"
+  exit 1
+fi
+go vet ./...
+go test ./...
+go build ./...
+'
+'''
+
+[tasks.smoke-rpc]
+description = "Exercise the daemon D-Bus API on a private bus, without a display"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+bin="$PWD/.dev/bin"
+mkdir -p "$bin"
+go build -o "$bin/clipd" ./cmd/clipd
+nix-shell --run "dbus-run-session -- scripts/smoke-rpc.sh '$bin/clipd' '$PWD/.dev/smoke-rpc.log'"
+'''
+
+[tasks.build]
+description = "Build the UI and tray daemon binaries"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+go build ./cmd/clip ./cmd/clipd
+'''
+
+[tasks.dev]
+description = "Build and run the window with a local tray daemon"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+bin="$PWD/.dev/bin"
+mkdir -p "$bin"
+go build -o "$bin/clipd" ./cmd/clipd
+go build -o "$bin/clip" ./cmd/clip
+
+dev_daemon_pids() {
+  for pid in $(pgrep -x clipd 2>/dev/null || true); do
+    [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null)" = "$bin/clipd" ] && echo "$pid"
+  done
+}
+for pid in $(dev_daemon_pids); do
+  kill "$pid" 2>/dev/null || true
+done
+for _ in $(seq 1 20); do
+  [ -z "$(dev_daemon_pids)" ] && break
+  sleep 0.1
+done
+
+setsid "$bin/clipd" >"$PWD/.dev/clipd.log" 2>&1 &
+for _ in $(seq 1 50); do
+  if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+      --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
+    break
+  fi
+  sleep 0.1
+done
+
+exec "$bin/clip" "$@"
+'''
+
+[tasks.dev-stop]
+description = "Stop the local tray daemon started by mise dev"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+bin="$PWD/.dev/bin"
+for pid in $(pgrep -x clipd 2>/dev/null || true); do
+  if [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null)" = "$bin/clipd" ]; then
+    kill "$pid" 2>/dev/null || true
+  fi
+done
+'''
+
+[tasks.build-flatpak]
+alias = "install"
+description = "Build and install the local Flatpak. Set BRANCH=dev to install another branch"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+branch="${BRANCH:-stable}"
+chmod -R u+w "${HOME}/.local/share/flatpak/exports" 2>/dev/null || true
+nix shell nixpkgs#flatpak-builder nixpkgs#appstream -c flatpak-builder \
+  --user --install --force-clean --disable-rofiles-fuse \
+  --default-branch="${branch}" \
+  --state-dir="${PWD}/.flatpak-builder" \
+  "${PWD}/.flatpak-builder/build" \
+  flatpak/io.github.metruzanca.Clip.yml
+echo "Installed on branch ${branch}. Restart: flatpak kill io.github.metruzanca.Clip"
+'''

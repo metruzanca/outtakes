@@ -1,0 +1,29 @@
+# Glossary
+
+- **Clip**: A saved moment from the running replay buffer, with its metadata, active MP4, versions, and share records.
+- **Clip entry**: The library item identified by a stable ID, stored as a JSON sidecar plus all physical version files that belong to it.
+- **Active version**: The version currently referenced by the clip entry and shown in the player. Trims and restores change which version is active.
+- **Original**: The first saved version of a clip entry. It stays on disk after a trim and can be restored.
+- **Version**: One physical MP4 belonging to a clip entry, either the original or a derived trim.
+- **Trim**: A non-destructive edit that creates a new version with exact in and out points while preserving all audio tracks.
+- **Library**: The collection of clip entries found by scanning sidecars in the clips folder.
+- **Tray icon**: The StatusNotifierItem owned by the daemon that shows recorder state and exposes Open Clip, Save clip now, and Quit.
+- **Recorder**: The `gpu-screen-recorder` child process kept alive by the daemon while it runs.
+- **Replay buffer**: The rolling in-memory recording window kept by the recorder, 120 seconds by default.
+- **Clip length**: How many seconds of the replay buffer a saved clip keeps, 30 seconds by default.
+- **Mix track**: Track 1 of a saved clip, derived by mixing every enabled source track for compatibility with ordinary players and share copies.
+- **Source track**: An individual audio track captured from a microphone or application stream.
+- **Mic track**: Source track captured from the default input or a pinned audio device.
+- **Game track**: Source track capturing all application audio except the exclusion list.
+- **Discord track**: Source track capturing the configured Discord app stream.
+- **Extra track**: A user-defined source track for one named application stream.
+- **Exclusion list**: Application names left out of the Game track.
+- **Game list**: The bundled and custom mappings from game display names to process match strings, used only for clip tags.
+- **Game tag**: The editable game field of a clip. Auto-filled only when exactly one matched game process is running at save time.
+- **Tag**: A free-form label attached to a clip for search and organization.
+- **Share preset**: A named share encoding choice: Good (1080p around 8 Mbps), Small (720p around 4 Mbps), or Original remux.
+- **Share copy**: A cached, single-audio-track MP4 produced for one share preset.
+- **Share record**: The per-clip, per-preset state stored in the sidecar with share copy path, public URL, upload status, and source file signature.
+- **Public base URL**: The configured base address that serves stored share objects to viewers.
+- **Daemon (`clipd`)**: The background process owning the tray, recorder, hotkeys, library jobs, uploads, and D-Bus API.
+- **UI (`clip`)**: The GTK4 window process that presents the library, player, trim, share, and settings.
