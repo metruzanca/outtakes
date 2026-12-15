@@ -113,7 +113,7 @@ func (t *tray) export() error {
 	if err := t.conn.Export(&dbusMenu{tray: t}, menuPath, menuInterface); err != nil {
 		return fmt.Errorf("export menu: %w", err)
 	}
-	icon := recordingIconName
+	icon := idleTrayIcon()
 	itemProps := prop.Map{
 		sniInterface: {
 			"Category":            {Value: "ApplicationStatus"},
@@ -233,7 +233,7 @@ func (t *tray) setState(healthy, saving bool, detail string) {
 
 	icon := recordingIconName
 	if !healthy || saving {
-		icon = idleIconName
+		icon = idleTrayIcon()
 	}
 	if props != nil && stateChanged {
 		_ = props.Set(sniInterface, "IconName", dbus.MakeVariant(icon))

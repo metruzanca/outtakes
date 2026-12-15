@@ -21,6 +21,7 @@ pkgs.mkShell {
     pkgs.gst_all_1.gst-plugins-good
     pkgs.gst_all_1.gst-plugins-bad
     pkgs.gst_all_1.gst-libav
+    pkgs.gst_all_1.gst-plugins-rs
     pkgs.pipewire
     pkgs.ffmpeg
   ];

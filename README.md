@@ -59,7 +59,7 @@ Run the daemon and window:
 ## Usage
 
 - **F9** saves a clip. The hotkey is read directly from `/dev/input/event*`, so your user must be in the `input` group. Configure another key in Settings.
-- **Tray icon.** Red means recording is healthy, white means the recorder is saving or in error. Menu items: Open Clip, Save clip now, Quit. Quit stops `gpu-screen-recorder` before the daemon exits.
+- **Tray icon.** Red circle-fading-play means recording is healthy; the idle icon (white on GNOME, symbolic elsewhere) means the recorder is starting, saving, or in error. Menu items: Open Clip, Save clip now, Quit. Quit stops `gpu-screen-recorder` before the daemon exits.
 - **Window close.** Closing the GTK window exits only the UI. The tray daemon and recording keep running. Quit from the tray stops both. If no tray is available, closing the window also quits the daemon so nothing is left recording without a visible indicator.
 - **Main window.** Library list with search on the left; selected clip video player, details, trim, versions, share and delete actions on the right. Settings has recording, audio tracks, game list, S3, sound, hotkey, and autostart options.
 
@@ -115,7 +115,7 @@ Inside the Flatpak these follow the sandbox home under `~/.var/app/io.github.met
 ## Architecture
 
 - `clipd` (no GTK) owns the StatusNotifierItem tray, the `gpu-screen-recorder` child, the evdev hotkey listener, clip finalization, library operations, ffmpeg jobs, S3 uploads, autostart, and the D-Bus API.
-- `clip` is a puregotk GTK4 application that talks to `clipd` over the session bus, plays clips with `GtkMediaFile` and `GtkMediaControls`, and shows the library and settings. It launches `clipd` automatically if absent.
+- `clip` is a puregotk GTK4 application that talks to `clipd` over the session bus, plays clips with `GtkVideo` (which embeds the GtkMediaFile paintables and controls), and shows the library and settings. It launches `clipd` automatically if absent.
 - Capture uses GSR's IPC socket (`-ipc`) and `gsr-cli save-replay <seconds>`, which waits for the flush and prints the saved path. Because GSR saves a little more than the requested window for keyframe alignment, `clipd` finalizes the raw file with `ffmpeg` in one pass: it cuts the last configured seconds exactly (NVENC first, libx264 fallback when trimming is needed), adds the derived Mix AAC track as track 1, and preserves the source tracks with their names in an H.264/AAC MP4 with faststart. Short buffers that need no cut keep their video stream copied without re-encoding.
 - Trim uses `ffmpeg` to re-encode exact ranges, trying `h264_nvenc` and falling back to `libx264`, preserving all audio tracks.
 - Share encoding and upload run asynchronously in `clipd`; the UI polls clip state every second.
@@ -138,3 +138,4 @@ Tests are hermetic and need no display or capture device.
 - The bundled game list in `internal/clip/games.json` is seeded from [Vice](https://github.com/splitshotz/Vice) (GPL-3.0-or-later). Names and process match strings are data; add your own games in Settings.
 - Capture runs on [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder) by dec05eba.
 - UI uses [puregotk](https://codeberg.org/puregotk/puregotk) bindings for GTK4 and libadwaita.
+- The app and tray icons are adapted from Lucide `circle-fading-play` under the ISC license (see `data/icons/LICENSE-LUCIDE`).

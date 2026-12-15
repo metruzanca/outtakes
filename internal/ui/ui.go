@@ -51,8 +51,7 @@ type ui struct {
 	titleLabel *gtk.Label
 	metaLabel  *gtk.Label
 	mediaSlot  *gtk.Box
-	media      *gtk.MediaFile
-	controls   *gtk.MediaControls
+	video      *gtk.Video
 	mediaKey   string
 
 	titleRow *adw.EntryRow
@@ -186,7 +185,7 @@ func (u *ui) destroy() {
 		u.timer = 0
 	}
 	u.releaseMedia()
-	u.controls = nil
+	u.video = nil
 	u.clips = nil
 	u.visibleClips = nil
 	u.keep = nil
@@ -637,37 +636,30 @@ func displayTitle(meta clip.ClipMeta) string {
 }
 
 func (u *ui) setupMedia(path string) {
-	if u.mediaKey == path && u.media != nil {
-		return
+	if u.video == nil {
+		u.video = gtk.NewVideo()
+		u.video.SetHexpand(true)
+		u.video.SetVexpand(true)
+		u.video.SetAutoplay(false)
+		u.video.SetLoop(false)
+		u.mediaSlot.Append(&u.video.Widget)
 	}
-	u.releaseMedia()
-	u.media = gtk.NewMediaFileForFilename(path)
-	u.media.SetLoop(false)
-	u.mediaKey = path
-	if u.controls == nil {
-		u.controls = gtk.NewMediaControls(&u.media.MediaStream)
-		u.controls.SetHexpand(true)
-		u.controls.SetVexpand(true)
-		u.mediaSlot.Append(&u.controls.Widget)
-	} else {
-		u.controls.SetMediaStream(&u.media.MediaStream)
+	if u.mediaKey != path {
+		u.video.SetFilename(path)
+		u.video.SetLoop(false)
+		u.mediaKey = path
 	}
-	u.controls.SetVisible(true)
+	u.video.SetVisible(true)
 }
 
 func (u *ui) releaseMedia() {
-	if u.media != nil {
-		u.media.Pause()
-		if u.controls != nil {
-			u.controls.SetMediaStream(nil)
+	if u.video != nil {
+		if stream := u.video.GetMediaStream(); stream != nil {
+			stream.Pause()
 		}
-		u.media.Unref()
-		u.media = nil
+		u.video.SetVisible(false)
 	}
 	u.mediaKey = ""
-	if u.controls != nil {
-		u.controls.SetVisible(false)
-	}
 }
 
 func (u *ui) loadDetail(view clip.ClipView) {

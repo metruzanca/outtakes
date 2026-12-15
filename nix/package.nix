@@ -30,6 +30,7 @@ let
     gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad
     gst_all_1.gst-libav
+    gst_all_1.gst-plugins-rs
     pipewire
   ];
 
@@ -74,7 +75,7 @@ buildGoModule {
   preFixup = ''
     gappsWrapperArgs+=(
       --set PUREGOTK_LIB_FOLDER "${puregotkLibs}/lib"
-      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" [ gst_all_1.gst-plugins-base gst_all_1.gst-plugins-good gst_all_1.gst-plugins-bad gst_all_1.gst-libav ]}"
+      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" [ gst_all_1.gst-plugins-base gst_all_1.gst-plugins-good gst_all_1.gst-plugins-bad gst_all_1.gst-libav gst_all_1.gst-plugins-rs ]}"
     )
   '';
 
