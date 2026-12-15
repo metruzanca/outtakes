@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -58,21 +57,39 @@ type ui struct {
 	gameRow  *adw.EntryRow
 	tagsRow  *adw.EntryRow
 
-	trimStartRow   *adw.EntryRow
-	trimEndRow     *adw.EntryRow
-	versionDrop    *gtk.DropDown
-	restoreButton  *gtk.Button
-	versionChoices []clip.VersionInfo
-	shareDrop      *gtk.DropDown
-	shareStatus    *gtk.Label
-	shareLink      *gtk.Entry
-	shareButton    *gtk.Button
-	copyButton     *gtk.Button
-	trimButton     *gtk.Button
-	saveMetaButton *gtk.Button
-	deleteButton   *gtk.Button
-	revealButton   *gtk.Button
-	messageLabel   *gtk.Label
+	trimStartRow    *adw.EntryRow
+	trimEndRow      *adw.EntryRow
+	trimTimeline    *gtk.Fixed
+	trimTrack       *gtk.Box
+	trimRegion      *gtk.Box
+	trimStartHandle *gtk.Box
+	trimEndHandle   *gtk.Box
+	trimPlayhead    *gtk.Box
+	trimSummary     *gtk.Label
+	trimDuration    float64
+	trimStart       float64
+	trimEnd         float64
+	trimSyncing     bool
+	trimDragging    int
+	trimDragOrigin  float64
+	trimDragWidth   float64
+	trimLastTrackW  int32
+	trimLastRegionW int32
+	trimLastPlayX   float64
+	fastTimer       uint32
+	versionDrop     *gtk.DropDown
+	restoreButton   *gtk.Button
+	versionChoices  []clip.VersionInfo
+	shareDrop       *gtk.DropDown
+	shareStatus     *gtk.Label
+	shareLink       *gtk.Entry
+	shareButton     *gtk.Button
+	copyButton      *gtk.Button
+	trimButton      *gtk.Button
+	saveMetaButton  *gtk.Button
+	deleteButton    *gtk.Button
+	revealButton    *gtk.Button
+	messageLabel    *gtk.Label
 
 	// Settings page.
 	settingsPage      *adw.PreferencesPage
@@ -113,6 +130,7 @@ func buildUI(client *clip.Client, gapp *adw.Application) *ui {
 	win.SetTitle("Clip")
 	win.SetDefaultSize(1180, 760)
 	u.win = win
+	u.installCSS()
 
 	stack := adw.NewViewStack()
 	u.stack = stack
@@ -174,6 +192,12 @@ func (u *ui) installTimer() {
 	})
 	u.keep = append(u.keep, &cb)
 	u.timer = glib.TimeoutAdd(1000, &cb, 0)
+	fast := glib.SourceFunc(func(uintptr) bool {
+		u.syncTimeline()
+		return !u.dead.Load()
+	})
+	u.keep = append(u.keep, &fast)
+	u.fastTimer = glib.TimeoutAdd(100, &fast, 0)
 }
 
 func (u *ui) destroy() {
@@ -183,6 +207,10 @@ func (u *ui) destroy() {
 	if u.timer != 0 {
 		glib.SourceRemove(u.timer)
 		u.timer = 0
+	}
+	if u.fastTimer != 0 {
+		glib.SourceRemove(u.fastTimer)
+		u.fastTimer = 0
 	}
 	u.releaseMedia()
 	u.video = nil
@@ -331,16 +359,40 @@ func (u *ui) buildClipsPage() *gtk.Widget {
 
 	trimGroup := adw.NewPreferencesGroup()
 	trimGroup.SetTitle("Trim")
-	trimGroup.SetDescription("Creates an exact trimmed version. The original stays in Versions.")
-	u.trimStartRow = adw.NewEntryRow()
-	u.trimStartRow.SetTitle("Start (seconds)")
-	u.trimStartRow.SetShowApplyButton(false)
-	trimGroup.Add(&u.trimStartRow.Widget)
-	u.trimEndRow = adw.NewEntryRow()
-	u.trimEndRow.SetTitle("End (seconds)")
-	u.trimEndRow.SetShowApplyButton(false)
-	trimGroup.Add(&u.trimEndRow.Widget)
+	trimGroup.SetDescription("Drag the two handles or click the bar to preview. Edit timestamps to fine-tune. Creates an exact trimmed version; the original stays in Versions.")
+	timelineWrap := gtk.NewBox(gtk.OrientationVerticalValue, 6)
+	timelineWrap.SetMarginTop(10)
+	timelineWrap.SetMarginBottom(6)
+	timelineWrap.SetMarginStart(14)
+	timelineWrap.SetMarginEnd(14)
+	timelineWrap.Append(u.buildTrimTimeline())
+	u.trimSummary = gtk.NewLabel("")
+	u.trimSummary.AddCssClass("trim-summary")
+	u.trimSummary.SetXalign(0)
+	timelineWrap.Append(&u.trimSummary.Widget)
+	trimGroup.Add(&timelineWrap.Widget)
 	detail.Append(&trimGroup.Widget)
+
+	trimFields := adw.NewPreferencesGroup()
+	u.trimStartRow = adw.NewEntryRow()
+	u.trimStartRow.SetTitle("Start timestamp (m:ss.s or seconds)")
+	u.trimStartRow.SetShowApplyButton(false)
+	trimFields.Add(&u.trimStartRow.Widget)
+	u.trimEndRow = adw.NewEntryRow()
+	u.trimEndRow.SetTitle("End timestamp (m:ss.s or seconds)")
+	u.trimEndRow.SetShowApplyButton(false)
+	trimFields.Add(&u.trimEndRow.Widget)
+	for _, row := range []*adw.EntryRow{u.trimStartRow, u.trimEndRow} {
+		var onNotify func(gobject.Object, uintptr)
+		onNotify = func(gobject.Object, uintptr) { u.trimFieldsEdited() }
+		u.keep = append(u.keep, &onNotify)
+		row.ConnectNotify(&onNotify)
+		var onActivated func(adw.EntryRow)
+		onActivated = func(adw.EntryRow) { u.trimFieldsCommitted() }
+		u.keep = append(u.keep, &onActivated)
+		row.ConnectEntryActivated(&onActivated)
+	}
+	detail.Append(&trimFields.Widget)
 
 	trimActions := gtk.NewBox(gtk.OrientationHorizontalValue, 8)
 	u.trimButton = gtk.NewButtonWithLabel("Trim clip")
@@ -681,8 +733,7 @@ func (u *ui) loadDetail(view clip.ClipView) {
 	u.titleRow.SetText(view.Title)
 	u.gameRow.SetText(view.Game)
 	u.tagsRow.SetText(strings.Join(view.Tags, ", "))
-	u.trimStartRow.SetText("0")
-	u.trimEndRow.SetText(fmt.Sprintf("%.2f", view.Duration))
+	u.resetTrim(view.Duration)
 	u.versionChoices = append([]clip.VersionInfo(nil), view.Versions...)
 	labels := make([]string, 0, len(u.versionChoices))
 	selectedVersion := uint32(0)
@@ -721,8 +772,7 @@ func (u *ui) clearDetail() {
 	u.titleRow.SetText("")
 	u.gameRow.SetText("")
 	u.tagsRow.SetText("")
-	u.trimStartRow.SetText("")
-	u.trimEndRow.SetText("")
+	u.resetTrim(0)
 	u.versionChoices = nil
 	u.versionDrop.SetVisible(false)
 	u.restoreButton.SetVisible(false)
@@ -804,10 +854,9 @@ func (u *ui) trimClip() {
 	if view == nil {
 		return
 	}
-	start, err1 := strconv.ParseFloat(strings.TrimSpace(u.trimStartRow.GetText()), 64)
-	end, err2 := strconv.ParseFloat(strings.TrimSpace(u.trimEndRow.GetText()), 64)
-	if err1 != nil || err2 != nil {
-		u.setError("Trim start and end must be numbers of seconds")
+	start, end, err := u.readTrimFields()
+	if err != nil {
+		u.setError("Trim: " + err.Error())
 		return
 	}
 	id := view.ID
