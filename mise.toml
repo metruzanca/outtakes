@@ -40,6 +40,25 @@ go build -o "$bin/clipd" ./cmd/clipd
 nix-shell --run "dbus-run-session -- scripts/smoke-rpc.sh '$bin/clipd' '$PWD/.dev/smoke-rpc.log'"
 '''
 
+[tasks.fmt]
+description = "Format Go source files"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+files=$(git ls-files --cached --others --exclude-standard "*.go")
+if [ -n "$files" ]; then
+  printf "%s\n" "$files" | xargs -r gofmt -w
+fi
+'''
+
+[tasks.test]
+description = "Run Go tests in the Nix dev shell"
+run = '''
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+nix-shell --run 'go test ./...'
+'''
+
 [tasks.build]
 description = "Build the UI and tray daemon binaries"
 run = '''
@@ -49,7 +68,7 @@ go build ./cmd/clip ./cmd/clipd
 '''
 
 [tasks.dev]
-description = "Build and run the window with a local tray daemon"
+description = "Build local binaries and run the app in dev mode"
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
@@ -71,16 +90,31 @@ for _ in $(seq 1 20); do
   sleep 0.1
 done
 
+if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
+  echo "mise dev: another Clip daemon is running; quit it to use the dev build" >&2
+  exit 1
+fi
+
 setsid "$bin/clipd" >"$PWD/.dev/clipd.log" 2>&1 &
 for _ in $(seq 1 50); do
   if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
       --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
     break
   fi
+  if [ -z "$(dev_daemon_pids)" ]; then
+    echo "mise dev: clipd exited during startup:" >&2
+    cat "$PWD/.dev/clipd.log" >&2
+    exit 1
+  fi
   sleep 0.1
 done
 
-exec "$bin/clip" "$@"
+quoted_args=""
+for arg in "$@"; do
+  quoted_args="$quoted_args $(printf '%q' "$arg")"
+done
+exec nix-shell --run "exec \"$bin/clip\"$quoted_args"
 '''
 
 [tasks.dev-stop]

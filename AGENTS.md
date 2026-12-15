@@ -1,6 +1,7 @@
 # AGENTS.md
 
-- Checks: `mise run check` (format, vet, tests, build, AppStream validation, ADR numbering). Tests are hermetic and need no display or capture device.
+- All dev commands live in mise. Use `mise dev` to build the local binaries and run the app in dev mode with a local tray daemon, `mise dev-stop` to stop it, `mise build`, `mise fmt`, `mise test`, `mise check` (format, vet, tests, build, AppStream validation, ADR numbering), `mise smoke-rpc`, and `mise build-flatpak`. Do not invoke go, nix-shell, or other dev commands directly when a mise task exists.
+- Tests are hermetic and need no display or capture device.
 - D-Bus smoke test: `mise run smoke-rpc` starts the daemon on a private bus with a fake recorder and exercises the RPC surface.
 - Vocabulary: `GLOSSARY.md` defines clip entry, active version, original, mix track, source track, game track, exclusion list, game list, share preset, share copy, share record.
 - Layout: `cmd/clip` is the GTK4 UI, `cmd/clipd` is the tray/recorder daemon, `internal/clip` holds shared logic and daemon code, `internal/ui` holds puregotk UI code (never imported by `clipd`).

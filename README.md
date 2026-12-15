@@ -124,11 +124,17 @@ See `GLOSSARY.md` for vocabulary and `docs/adr/` for design decisions.
 
 ## Development
 
+All development commands live in `mise.toml`:
+
 ```sh
-mise run check       # gofmt, AppStream validation, ADR numbering, go vet, go test, build
-mise run smoke-rpc   # daemon D-Bus smoke test on a private bus with fake GSR
-mise run dev         # build and run against a local tray daemon
-mise run dev-stop    # stop the local tray daemon
+mise dev             # build local binaries and run the app in dev mode
+mise dev-stop        # stop the local dev tray daemon
+mise build           # build the UI and daemon binaries
+mise fmt             # format Go files
+mise test            # run Go tests in the Nix dev shell
+mise check           # gofmt, AppStream validation, ADR numbering, go vet, go test, build
+mise smoke-rpc       # daemon D-Bus smoke test on a private bus with fake GSR
+mise build-flatpak   # build and install the local Flatpak
 ```
 
 Tests are hermetic and need no display or capture device.
