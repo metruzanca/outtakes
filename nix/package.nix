@@ -11,11 +11,7 @@
 , cairo
 , graphene
 , harfbuzz
-, gstreamer
-, gst-plugins-base
-, gst-plugins-good
-, gst-plugins-bad
-, gst-libav
+, gst_all_1
 , pipewire
 }:
 
@@ -29,11 +25,11 @@ let
     cairo
     graphene
     harfbuzz
-    gstreamer
-    gst-plugins-base
-    gst-plugins-good
-    gst-plugins-bad
-    gst-libav
+    gst_all_1.gstreamer
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
+    gst_all_1.gst-plugins-bad
+    gst_all_1.gst-libav
     pipewire
   ];
 
@@ -57,7 +53,7 @@ buildGoModule {
   pname = "clip";
   version = "0.1.0";
   src = lib.cleanSource ../.;
-  vendorHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  vendorHash = "sha256-ltd6maOzhADG7vfeXHo3gT8Owxn+PGyEU6XD6BrA6GI=";
 
   nativeBuildInputs = [ pkg-config wrapGAppsHook4 ];
   buildInputs = runtimeDeps;
@@ -78,7 +74,7 @@ buildGoModule {
   preFixup = ''
     gappsWrapperArgs+=(
       --set PUREGOTK_LIB_FOLDER "${puregotkLibs}/lib"
-      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" [ gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav ]}"
+      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" [ gst_all_1.gst-plugins-base gst_all_1.gst-plugins-good gst_all_1.gst-plugins-bad gst_all_1.gst-libav ]}"
     )
   '';
 

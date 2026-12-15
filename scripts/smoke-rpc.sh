@@ -84,7 +84,7 @@ expect "$status" '"version":"0.1.0"'
 expect "$status" '"hotkey":"F9"'
 
 clips=$(call ListClips)
-expect "$clips" '^(\[\]'
+expect "$clips" '\[\]'
 
 settings=$(call GetSettings)
 expect "$settings" '"clip_seconds":30'
