@@ -6,6 +6,7 @@ use clip_core::APP_ID;
 use fastframe_instance::{Claim, Slot};
 
 mod app;
+mod icons;
 mod timeline;
 mod worker;
 
@@ -51,6 +52,8 @@ fn main() {
                 cc.egui_ctx
                     .all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
                 fastframe_ui::set_look(&cc.egui_ctx, fastframe_ui::Look::fastframe());
+                egui_extras::install_image_loaders(&cc.egui_ctx);
+                fastframe_icons::install::<icons::Icons>(&cc.egui_ctx);
                 Ok(Box::new(app::ClipApp::new(
                     &cc.egui_ctx,
                     Arc::clone(&show_requested),

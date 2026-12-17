@@ -14,6 +14,7 @@ use clip_rpc::{AudioDevice, SettingsUpdate, SettingsView, Status};
 use eframe::egui::{self, Color32, RichText};
 use fastframe_ui::{AlertDialog, AlertDialogAction, Button, GroupBox, Input, Toggle};
 
+use crate::icons::Icons;
 use crate::timeline::{TimelineState, show as timeline_show};
 use crate::worker::{ClientCommand, UiEvent, Worker, spawn_worker};
 
@@ -401,10 +402,11 @@ impl ClipApp {
             .iter()
             .position(|v| v.file == view.meta.active_file)
             .unwrap_or(0);
-        self.setup_media(ctx, &view.active_path);
+        let preview_size = preview_dimensions(view.meta.width, view.meta.height);
+        self.setup_media(ctx, &view.active_path, preview_size);
     }
 
-    fn setup_media(&mut self, ctx: &egui::Context, path: &str) {
+    fn setup_media(&mut self, ctx: &egui::Context, path: &str, preview_size: Option<(u32, u32)>) {
         if self.player.is_none() {
             match Player::new() {
                 Ok(player) => self.player = Some(player),
@@ -422,7 +424,7 @@ impl ClipApp {
         if let Some(player) = self.player.as_mut() {
             player.stop();
             if !path.is_empty() {
-                if let Err(err) = player.load(Path::new(path)) {
+                if let Err(err) = player.load(Path::new(path), preview_size) {
                     self.video_error = Some(err);
                 } else {
                     self.video_needs_frame = true;
@@ -507,7 +509,7 @@ impl ClipApp {
             }
         }
         if self.video_playing {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            ctx.request_repaint();
         } else if self.video_needs_frame {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
@@ -1003,28 +1005,63 @@ impl ClipApp {
         if response.clicked() {
             self.toggle_play();
         }
-        ui.horizontal(|ui| {
-            let label = if self.video_playing { "Pause" } else { "Play" };
-            if ui.add(Button::primary(label).small()).clicked() {
-                self.toggle_play();
-            }
-            let pos = self
-                .player
-                .as_ref()
-                .and_then(|p| p.position())
-                .unwrap_or(0.0);
-            ui.label(format!(
-                "{} / {}",
-                format_timestamp(pos),
-                format_timestamp(self.trim_duration)
-            ));
-            ui.label(
-                RichText::new("Click the video or press space to toggle playback")
-                    .small()
-                    .weak(),
-            );
-        });
-        ui.add_space(10.0);
+        let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
+        let position = self
+            .player
+            .as_ref()
+            .and_then(|p| p.position())
+            .unwrap_or(0.0);
+        let row_width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(row_width, crate::timeline::TIMELINE_HEIGHT),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let (icon, tip) = if self.video_playing {
+                    (Icons::Pause, "Pause")
+                } else {
+                    (Icons::Play, "Play")
+                };
+                let tint = ui.visuals().text_color();
+                let play_button = Button::icon_only(icon.image(tint, 18.0))
+                    .tooltip(tip)
+                    .accessibility_label(tip);
+                if ui.add(play_button).clicked() {
+                    self.toggle_play();
+                }
+                ui.add_space(4.0);
+                let time_text = format!(
+                    "{} / {}",
+                    format_timestamp(position),
+                    format_timestamp(self.trim_duration)
+                );
+                if can_trim {
+                    let timeline_width = (ui.available_width() - 150.0).max(120.0);
+                    let output = timeline_show(
+                        ui,
+                        &mut self.trim_timeline,
+                        timeline_width,
+                        self.trim_duration,
+                        &mut self.trim_start,
+                        &mut self.trim_end,
+                        position,
+                        self.player.is_some(),
+                    );
+                    if output.start_changed || output.end_changed {
+                        self.set_trim_fields();
+                    }
+                    if let Some(sec) = output.seek {
+                        self.seek_video(sec);
+                    }
+                }
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(RichText::new(time_text).monospace())
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+                ui.add_space(8.0);
+            },
+        );
+        ui.add_space(6.0);
 
         // Details
         let meta_group = GroupBox::new().title("Details").show(ui, |ui| {
@@ -1056,31 +1093,7 @@ impl ClipApp {
                     .small()
                     .weak(),
             );
-            let position = self
-                .player
-                .as_ref()
-                .and_then(|p| p.position())
-                .unwrap_or(0.0);
             let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
-            let output = if can_trim {
-                timeline_show(
-                    ui,
-                    &mut self.trim_timeline,
-                    self.trim_duration,
-                    &mut self.trim_start,
-                    &mut self.trim_end,
-                    position,
-                    self.player.is_some(),
-                )
-            } else {
-                crate::timeline::TimelineOutput::default()
-            };
-            if output.start_changed || output.end_changed {
-                self.set_trim_fields();
-            }
-            if let Some(sec) = output.seek {
-                self.seek_video(sec);
-            }
             ui.label(
                 RichText::new(format!(
                     "Selected {} of {}",
@@ -1386,6 +1399,20 @@ impl ClipApp {
                 });
         });
     }
+}
+
+fn preview_dimensions(width: i32, height: i32) -> Option<(u32, u32)> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    const MAX_WIDTH: f64 = 640.0;
+    const MAX_HEIGHT: f64 = 360.0;
+    let w = width as f64;
+    let h = height as f64;
+    let scale = (MAX_WIDTH / w).min(MAX_HEIGHT / h).min(1.0);
+    let tw = ((w * scale) / 2.0).round().max(1.0) * 2.0;
+    let th = ((h * scale) / 2.0).round().max(1.0) * 2.0;
+    Some((tw as u32, th as u32))
 }
 
 fn text_field(ui: &mut egui::Ui, label: &str, value: &mut String) {

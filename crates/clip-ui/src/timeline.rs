@@ -22,9 +22,11 @@ pub struct TimelineOutput {
     pub end_changed: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut TimelineState,
+    width: f32,
     duration: f64,
     start: &mut f64,
     end: &mut f64,
@@ -32,7 +34,7 @@ pub fn show(
     media_loaded: bool,
 ) -> TimelineOutput {
     let mut output = TimelineOutput::default();
-    let width = ui.available_width().max(120.0);
+    let width = width.max(120.0);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(width, TIMELINE_HEIGHT),
         egui::Sense::click_and_drag(),

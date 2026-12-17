@@ -11,7 +11,7 @@ pub struct Frame {
 
 /// A playback engine behind the UI's video surface.
 pub trait VideoPlayer: Send {
-    fn load(&mut self, path: &Path) -> Result<(), String>;
+    fn load(&mut self, path: &Path, preview_size: Option<(u32, u32)>) -> Result<(), String>;
     fn play(&mut self) -> Result<(), String>;
     fn pause(&mut self) -> Result<(), String>;
     fn seek(&mut self, seconds: f64) -> Result<(), String>;
@@ -63,8 +63,8 @@ impl Player {
         Self::new()
     }
 
-    pub fn load(&mut self, path: &Path) -> Result<(), String> {
-        self.inner.load(path)
+    pub fn load(&mut self, path: &Path, preview_size: Option<(u32, u32)>) -> Result<(), String> {
+        self.inner.load(path, preview_size)
     }
 
     pub fn play(&mut self) -> Result<(), String> {
@@ -113,7 +113,7 @@ struct UnsupportedPlayer;
 
 #[cfg(not(target_os = "linux"))]
 impl VideoPlayer for UnsupportedPlayer {
-    fn load(&mut self, _path: &Path) -> Result<(), String> {
+    fn load(&mut self, _path: &Path, _preview_size: Option<(u32, u32)>) -> Result<(), String> {
         Err("video playback is not implemented on this platform yet".to_string())
     }
     fn play(&mut self) -> Result<(), String> {

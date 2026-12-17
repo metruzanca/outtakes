@@ -51,14 +51,23 @@ impl GstPlayer {
         })
     }
 
-    fn build_pipeline(&self, fake_audio: bool) -> Result<(gst::Pipeline, AppSink), String> {
+    fn build_pipeline(
+        &self,
+        fake_audio: bool,
+        preview_size: Option<(u32, u32)>,
+    ) -> Result<(gst::Pipeline, AppSink), String> {
         let pipeline = gst::Pipeline::default();
         let playbin = gst::ElementFactory::make("playbin")
             .build()
             .map_err(|e| format!("create playbin: {e}"))?;
-        let caps = gst::Caps::builder("video/x-raw")
-            .field("format", "RGBA")
-            .build();
+        let mut caps_builder = gst::Caps::builder("video/x-raw");
+        caps_builder = caps_builder.field("format", "RGBA");
+        if let Some((width, height)) = preview_size {
+            caps_builder = caps_builder
+                .field("width", width as i32)
+                .field("height", height as i32);
+        }
+        let caps = caps_builder.build();
         let app_sink = AppSink::builder()
             .caps(&caps)
             .max_buffers(2)
@@ -67,6 +76,13 @@ impl GstPlayer {
             .build();
         // Playbin expects the sink as an element property.
         playbin.set_property("video-sink", app_sink.upcast_ref::<gst::Element>());
+        if preview_size.is_some() {
+            // Ensure the preview is downscaled after decode and before the
+            // RGBA conversion, so the UI uploads at display size.
+            if let Ok(scale) = gst::ElementFactory::make("videoscale").build() {
+                playbin.set_property("video-filter", &scale);
+            }
+        }
         if fake_audio {
             if let Ok(fakesink) = gst::ElementFactory::make("fakesink").build() {
                 playbin.set_property("audio-sink", &fakesink);
@@ -86,10 +102,10 @@ impl Drop for GstPlayer {
 }
 
 impl VideoPlayer for GstPlayer {
-    fn load(&mut self, path: &Path) -> Result<(), String> {
+    fn load(&mut self, path: &Path, preview_size: Option<(u32, u32)>) -> Result<(), String> {
         self.stop();
         let fake_audio = self.fake_audio;
-        let (pipeline, app_sink) = self.build_pipeline(fake_audio)?;
+        let (pipeline, app_sink) = self.build_pipeline(fake_audio, preview_size)?;
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let uri =
             gstreamer::glib::filename_to_uri(&path, None).map_err(|e| format!("file URI: {e}"))?;

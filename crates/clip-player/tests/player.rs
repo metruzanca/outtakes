@@ -66,11 +66,11 @@ fn plays_pauses_and_seeks_a_generated_clip() {
     let path = make_clip(&dir);
 
     let mut player = Player::with_fake_audio(true).unwrap();
-    player.load(&path).unwrap();
+    player.load(&path, Some((80, 45))).unwrap();
     let first = wait_for_frame(&mut player, Duration::from_secs(3));
-    assert_eq!(first.width, 160);
-    assert_eq!(first.height, 90);
-    assert_eq!(first.rgba.len(), 160 * 90 * 4);
+    assert_eq!(first.width, 80);
+    assert_eq!(first.height, 45);
+    assert_eq!(first.rgba.len(), 80 * 45 * 4);
 
     player.play().unwrap();
     std::thread::sleep(Duration::from_millis(500));

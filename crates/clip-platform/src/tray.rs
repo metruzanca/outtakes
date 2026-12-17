@@ -6,8 +6,6 @@ use fastframe_tray::{Config as TrayConfig, Event, IconColour, MenuItem, Tray};
 use image::imageops::FilterType;
 
 const IDLE_PNG: &[u8] = include_bytes!("../assets/icon-idle.png");
-const IDLE_SYMBOLIC_PNG: &[u8] = include_bytes!("../assets/icon-idle-symbolic.png");
-const RECORDING_PNG: &[u8] = include_bytes!("../assets/icon-recording.png");
 
 fn render_icon(png: &[u8], size: usize) -> Vec<u8> {
     let decoded = image::load_from_memory(png)
@@ -19,14 +17,6 @@ fn render_icon(png: &[u8], size: usize) -> Vec<u8> {
 
 fn draw_idle(size: usize) -> Vec<u8> {
     render_icon(IDLE_PNG, size)
-}
-
-fn draw_idle_symbolic(size: usize) -> Vec<u8> {
-    render_icon(IDLE_SYMBOLIC_PNG, size)
-}
-
-fn draw_recording(size: usize) -> Vec<u8> {
-    render_icon(RECORDING_PNG, size)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,13 +92,7 @@ impl ClipTray {
             return;
         }
         if self.healthy != Some(healthy) || self.saving != Some(saving) {
-            if healthy && !saving {
-                self.traw.set_icon(draw_recording, None);
-            } else if crate::desktop::is_gnome() {
-                self.traw.set_icon(draw_idle, None);
-            } else {
-                self.traw.set_icon(draw_idle_symbolic, None);
-            }
+            self.traw.set_icon(draw_idle, None);
         }
         self.traw.set_enabled("save", !saving);
         self.traw.set_label("status", detail);
