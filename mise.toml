@@ -69,8 +69,6 @@ bin="$PWD/.dev/bin"
 target="$PWD/.dev/target"
 mkdir -p "$bin" "$target"
 nix-shell --run "cargo build --workspace --target-dir '$target'"
-cp "$target/debug/clip" "$bin/clip"
-cp "$target/debug/clipd" "$bin/clipd"
 
 dev_daemon_pids() {
   for pid in $(pgrep -x clipd 2>/dev/null || true); do
@@ -80,10 +78,16 @@ dev_daemon_pids() {
 for pid in $(dev_daemon_pids); do
   kill "$pid" 2>/dev/null || true
 done
-for _ in $(seq 1 20); do
+for _ in $(seq 1 80); do
   [ -z "$(dev_daemon_pids)" ] && break
   sleep 0.1
 done
+if [ -n "$(dev_daemon_pids)" ]; then
+  echo "mise dev: existing dev clipd did not stop" >&2
+  exit 1
+fi
+cp "$target/debug/clip" "$bin/clip"
+cp "$target/debug/clipd" "$bin/clipd"
 
 if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
     --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
@@ -91,24 +95,34 @@ if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedeskt
   exit 1
 fi
 
-setsid nix-shell --run "exec '$bin/clipd'" >"$PWD/.dev/clipd.log" 2>&1 &
-for _ in $(seq 1 50); do
+log="$PWD/.dev/clipd.log"
+if [ -n "${IN_NIX_SHELL:-}" ]; then
+  setsid "$bin/clipd" >"$log" 2>&1 &
+else
+  setsid nix-shell --run "exec '$bin/clipd'" >"$log" 2>&1 &
+fi
+ready=
+for _ in $(seq 1 150); do
   if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
       --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
+    ready=1
     break
-  fi
-  if [ -z "$(dev_daemon_pids)" ]; then
-    echo "mise dev: clipd exited during startup:" >&2
-    cat "$PWD/.dev/clipd.log" >&2
-    exit 1
   fi
   sleep 0.1
 done
+if [ -z "$ready" ]; then
+  echo "mise dev: clipd did not become ready:" >&2
+  cat "$log" >&2
+  exit 1
+fi
 
 quoted_args=""
 for arg in "$@"; do
   quoted_args="$quoted_args $(printf '%q' "$arg")"
 done
+if [ -n "${IN_NIX_SHELL:-}" ]; then
+  eval "exec '$bin/clip'$quoted_args"
+fi
 exec nix-shell --run "exec '$bin/clip'$quoted_args"
 '''
 
