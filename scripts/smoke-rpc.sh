@@ -116,21 +116,29 @@ for _ in $(seq 1 50); do
 done
 
 call SaveClip >/dev/null
-clips='[]'
-for _ in $(seq 1 80); do
+call SaveClip >/dev/null
+clips=''
+count=0
+for _ in $(seq 1 120); do
 	clips=$(call ListClips)
-	if ! printf '%s' "$clips" | grep -q '^@a{} \[\]'; then
-		if printf '%s' "$clips" | grep -q '"id"'; then
-			break
-		fi
+	count=$( (printf '%s' "$clips" | grep -o '"active_file"' || true) | wc -l)
+	if [ "$count" -ge 2 ]; then
+		break
 	fi
 	sleep 0.25
 done
+if [ "$count" -lt 2 ]; then
+	echo "expected two queued clips, got $count: $clips" >&2
+	cat "$log" >&2
+	exit 1
+fi
 expect "$clips" '"active_file"'
 expect "$clips" '"Mix"'
-id=$(printf '%s\n' "$clips" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -1)
-if [ -z "$id" ]; then
-	echo "could not read clip id from: $clips" >&2
+ids=$(printf '%s\n' "$clips" | grep -o '"id":"[^"]*"' | sed 's/^"id":"//; s/"$//' | sort -u)
+id=$(printf '%s\n' "$ids" | sed -n '1p')
+id2=$(printf '%s\n' "$ids" | sed -n '2p')
+if [ -z "$id" ] || [ -z "$id2" ] || [ "$id" = "$id2" ]; then
+	echo "expected two distinct clip ids, got: $ids from $clips" >&2
 	cat "$log" >&2
 	exit 1
 fi
@@ -155,6 +163,7 @@ settings=$(call GetSettings)
 expect "$settings" '"fps":30'
 
 call DeleteClip "$id" >/dev/null
+call DeleteClip "$id2" >/dev/null
 clips=$(call ListClips)
 expect "$clips" '\[\]'
 

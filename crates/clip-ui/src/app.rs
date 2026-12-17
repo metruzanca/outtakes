@@ -976,12 +976,11 @@ impl ClipApp {
         };
         ui.horizontal(|ui| {
             let saving = self.status.as_ref().map(|s| s.saving).unwrap_or(false);
-            let disabled = saving
-                || self
-                    .status
-                    .as_ref()
-                    .map(|s| !s.error.is_empty())
-                    .unwrap_or(false);
+            let disabled = self
+                .status
+                .as_ref()
+                .map(|s| !s.error.is_empty())
+                .unwrap_or(false);
             if ui
                 .add(Button::primary("Save clip now").disabled(disabled))
                 .clicked()

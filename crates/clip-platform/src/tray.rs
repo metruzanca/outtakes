@@ -94,7 +94,7 @@ impl ClipTray {
         if self.healthy != Some(healthy) || self.saving != Some(saving) {
             self.traw.set_icon(draw_idle, None);
         }
-        self.traw.set_enabled("save", !saving);
+        self.traw.set_enabled("save", true);
         self.traw.set_label("status", detail);
         self.traw.set_tooltip(format!("Clip\n{detail}"));
         self.healthy = Some(healthy);

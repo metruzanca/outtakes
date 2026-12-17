@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -29,7 +30,7 @@ type LogFn = Arc<dyn Fn(String) + Send + Sync>;
 
 #[derive(Debug)]
 struct StateFlags {
-    saving: bool,
+    saving: usize,
     last_clip_id: String,
     last_clip_error: String,
     tray_up: bool,
@@ -46,6 +47,9 @@ pub struct Daemon {
     rec_restart_tx: watch::Sender<u64>,
     state: StdMutex<StateFlags>,
     op_lock: AsyncMutex<()>,
+    save_lock: AsyncMutex<()>,
+    save_counter: AtomicU64,
+    reserved_stems: StdMutex<HashSet<String>>,
     hotkey: AsyncMutex<Option<HotkeyWatcher>>,
     share_jobs: StdMutex<HashSet<String>>,
     shutdown_tx: watch::Sender<bool>,
@@ -89,12 +93,15 @@ impl Daemon {
             rec_err: StdMutex::new(String::new()),
             rec_restart_tx,
             state: StdMutex::new(StateFlags {
-                saving: false,
+                saving: 0,
                 last_clip_id: String::new(),
                 last_clip_error: String::new(),
                 tray_up: false,
             }),
             op_lock: AsyncMutex::new(()),
+            save_lock: AsyncMutex::new(()),
+            save_counter: AtomicU64::new(0),
+            reserved_stems: StdMutex::new(HashSet::new()),
             hotkey: AsyncMutex::new(None),
             share_jobs: StdMutex::new(HashSet::new()),
             shutdown_tx,
@@ -150,7 +157,7 @@ impl Daemon {
     pub async fn status(&self) -> Status {
         let rec_present = self.rec.lock().await.is_some();
         let rec_err = self.rec_err.lock().map(|s| s.clone()).unwrap_or_default();
-        let (saving, last_id, last_err, tray_up) = self
+        let (saving_count, last_id, last_err, tray_up) = self
             .state
             .lock()
             .map(|s| {
@@ -162,6 +169,7 @@ impl Daemon {
                 )
             })
             .unwrap_or_default();
+        let saving = saving_count > 0;
         let cfg = self.config().await;
         let (clips_dir, _) = self.dirs().await;
         let healthy = rec_present && rec_err.is_empty();
@@ -196,10 +204,7 @@ impl Daemon {
             let Ok(mut state) = self.state.lock() else {
                 return;
             };
-            if state.saving {
-                return;
-            }
-            state.saving = true;
+            state.saving = state.saving.saturating_add(1);
             state.last_clip_error.clear();
         }
         let d = Arc::clone(self);
@@ -211,24 +216,45 @@ impl Daemon {
         }
     }
 
+    fn reserve_clip_stem(
+        &self,
+        clips_dir: &Path,
+        now: chrono::DateTime<Local>,
+        game: &str,
+    ) -> String {
+        let base = new_clip_stem(clips_dir, now, game);
+        let Ok(mut reserved) = self.reserved_stems.lock() else {
+            return base;
+        };
+        let mut stem = base.clone();
+        let mut n = 2;
+        while reserved.contains(&stem)
+            || clips_dir.join(format!("{stem}.mp4")).exists()
+            || clips_dir.join(format!("{stem}.json")).exists()
+        {
+            stem = format!("{base}_{n}");
+            n += 1;
+        }
+        reserved.insert(stem.clone());
+        stem
+    }
+
     async fn save_clip_job(self: &Arc<Self>, now: chrono::DateTime<Local>) {
-        let _guard = self.op_lock.lock().await;
         struct SavingReset(Arc<Daemon>);
         impl Drop for SavingReset {
             fn drop(&mut self) {
                 if let Ok(mut state) = self.0.state.lock() {
-                    state.saving = false;
+                    state.saving = state.saving.saturating_sub(1);
                 }
             }
         }
         let _reset = SavingReset(Arc::clone(self));
         let cfg = self.config().await;
         let (clips_dir, cache) = self.dirs().await;
-        let rec = { self.rec.lock().await.clone() };
-        let Some(rec) = rec else {
+        if self.rec.lock().await.is_none() {
             self.set_last_clip_error("The recorder is not running. Check the daemon error.");
             return;
-        };
+        }
         let game = match detect_single_game(self.host.as_ref(), &cfg.games.custom).await {
             Ok(game) => game,
             Err(err) => {
@@ -236,12 +262,37 @@ impl Daemon {
                 String::new()
             }
         };
-        let raw = match rec.save_clip(cfg.recording.clip_seconds).await {
-            Ok(path) => path,
-            Err(err) => {
-                self.set_last_clip_error(format!("Could not save clip: {err}"));
+        // GSR only accepts one save-replay request at a time. Serialize just
+        // that request so queued saves start the moment GSR finishes writing
+        // the previous raw file, while finalization runs concurrently.
+        let raw = {
+            let _save_guard = self.save_lock.lock().await;
+            let rec = self.rec.lock().await.clone();
+            let Some(rec) = rec else {
+                self.set_last_clip_error("The recorder is not running. Check the daemon error.");
+                return;
+            };
+            let saved = match rec.save_clip(cfg.recording.clip_seconds).await {
+                Ok(path) => path,
+                Err(err) => {
+                    self.set_last_clip_error(format!("Could not save clip: {err}"));
+                    return;
+                }
+            };
+            // GSR names replay files by the second. Move each raw file out of
+            // the way before releasing the save lock so a back-to-back save
+            // in the same second cannot overwrite it while finalizing.
+            let id = self.save_counter.fetch_add(1, Ordering::Relaxed);
+            let dir = saved
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| clips_dir.join(".clip").join("gsr"));
+            let isolated = dir.join(format!(".clip-pending-{}-{id}.mp4", std::process::id()));
+            if let Err(err) = std::fs::rename(&saved, &isolated) {
+                self.set_last_clip_error(format!("Could not isolate saved clip: {err}"));
                 return;
             }
+            isolated
         };
         if let Err(err) =
             wait_for_finalized_file(self.host.as_ref(), &raw, Duration::ZERO, Duration::ZERO).await
@@ -249,7 +300,7 @@ impl Daemon {
             self.set_last_clip_error(format!("The saved clip is unreadable: {err}"));
             return;
         }
-        let stem = new_clip_stem(&clips_dir, now, &game);
+        let stem = self.reserve_clip_stem(&clips_dir, now, &game);
         let final_name = format!("{stem}.mp4");
         let final_path = clips_dir.join(&final_name);
         let info = match finalize_clip(
