@@ -4,6 +4,7 @@ members = [
   "crates/clip-core",
   "crates/clip-rpc",
   "crates/clip-platform",
+  "crates/clip-daemon",
 ]
 
 [workspace.package]
