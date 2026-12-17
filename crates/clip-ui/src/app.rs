@@ -1279,8 +1279,6 @@ impl ClipApp {
         // Details
         let meta_group = GroupBox::new().title("Details").show(ui, |ui| {
             ui.set_max_width(680.0);
-            ui.label("Title");
-            ui.add(Input::new(&mut self.title_input));
             ui.label("Game");
             ui.add(Input::new(&mut self.game_input));
             ui.label("Tags");
