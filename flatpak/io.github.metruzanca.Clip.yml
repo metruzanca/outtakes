@@ -1,9 +1,12 @@
-# Clip as a Flatpak. The sandbox bundles clip and clipd, and calls host
-# gpu-screen-recorder, gsr-cli, ffmpeg and pw-play through flatpak-spawn.
+# Clip as a Flatpak built in Rust with egui and GStreamer.
+# The sandbox bundles clip and clipd, and calls host gpu-screen-recorder,
+# gsr-cli, ffmpeg, ffprobe and pw-play through flatpak-spawn.
 id: io.github.metruzanca.Clip
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: clip
 
 finish-args:
@@ -12,7 +15,7 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --socket=pulseaudio
-  # Evdev hotkeys and the PipeWire portal need device access.
+  # Evdev hotkeys, GPU rendering and the PipeWire portal need device access.
   - --device=all
   # Clips, config and host tool paths live under the home directory.
   - --filesystem=home
@@ -29,18 +32,15 @@ modules:
   - name: clip
     buildsystem: simple
     build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
       build-args:
         - --share=network
       env:
-        GOROOT: /run/build/clip/go
-        GOTOOLCHAIN: local
-        CGO_ENABLED: '0'
-        GOPATH: /tmp/go
-        GOCACHE: /tmp/go-cache
+        CARGO_HOME: /run/build/clip/cargo
     build-commands:
-      - tar -xf go1.27.3.linux-*.tar.gz
-      - /run/build/clip/go/bin/go build -trimpath -ldflags="-s -w" -o /app/bin/clip ./cmd/clip
-      - /run/build/clip/go/bin/go build -trimpath -ldflags="-s -w" -o /app/bin/clipd ./cmd/clipd
+      - cargo build --release --locked --workspace
+      - install -Dm755 target/release/clip /app/bin/clip
+      - install -Dm755 target/release/clipd /app/bin/clipd
       - install -Dm644 data/io.github.metruzanca.Clip.desktop /app/share/applications/io.github.metruzanca.Clip.desktop
       - install -Dm644 data/io.github.metruzanca.Clip.metainfo.xml /app/share/metainfo/io.github.metruzanca.Clip.metainfo.xml
       - install -Dm644 data/icons/io.github.metruzanca.Clip.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Clip.svg
@@ -48,16 +48,6 @@ modules:
       - install -Dm644 data/icons/io.github.metruzanca.Clip-symbolic.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Clip-symbolic.svg
       - install -Dm644 data/icons/io.github.metruzanca.Clip-white.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Clip-white.svg
     sources:
-      - type: file
-        url: https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
-        sha256: 65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
-        only-arches:
-          - x86_64
-      - type: file
-        url: https://go.dev/dl/go1.27.3.linux-arm64.tar.gz
-        sha256: a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f119326958715f49
-        only-arches:
-          - aarch64
       - type: dir
         path: ..
         skip:
@@ -67,6 +57,7 @@ modules:
           - .flatpak-builder
           - reference
           - result
+          - target
           - clip
           - clipd
           - flatpak

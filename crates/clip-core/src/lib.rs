@@ -1,3 +1,5 @@
+#![allow(clippy::collapsible_if)]
+
 pub mod audio;
 pub mod config;
 pub mod games;

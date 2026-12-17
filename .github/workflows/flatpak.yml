@@ -25,9 +25,9 @@ jobs:
 
       - name: Verify version matches tag
         run: |
-          v=$(sed -n 's/^const Version = "\(.*\)"/\1/p' internal/clip/ids.go)
+          v=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' crates/clip-core/src/ids.rs)
           if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME does not match version v$v in ids.go" >&2
+            echo "tag $GITHUB_REF_NAME does not match version v$v in ids.rs" >&2
             exit 1
           fi
 

@@ -467,16 +467,14 @@ impl Daemon {
                 return Err(err);
             }
         };
-        if let Err(err) = add_version(
+        add_version(
             &clips_dir,
             &mut meta,
             &next_file,
             "trim",
             Utc::now(),
             &new_info,
-        ) {
-            return Err(err);
-        }
+        )?;
         if let Err(err) = ensure_thumbnail(
             self.host.as_ref(),
             &next_path,
@@ -758,6 +756,7 @@ impl Daemon {
                             }
                             self.set_recorder(None, msg.clone()).await;
                             self.log(format!("recorder exited: {msg}"));
+                            tokio::time::sleep(Duration::from_secs(2)).await;
                         }
                         _ = async { let _ = shutdown.wait_for(|v| *v).await; } => {
                             rec.stop().await;

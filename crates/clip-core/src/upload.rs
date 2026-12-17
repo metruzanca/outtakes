@@ -205,10 +205,9 @@ impl S3Uploader {
         let k_service = hmac_sha256(&k_region, b"s3");
         let k_signing = hmac_sha256(&k_service, b"aws4_request");
         let signature = hex::encode(hmac_sha256(&k_signing, string_to_sign.as_bytes()));
-        let scope_auth = format!("{scope}");
         let auth = format!(
             "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}",
-            self.access_key, scope_auth, signed_headers, signature
+            self.access_key, scope, signed_headers, signature
         );
 
         let req = self

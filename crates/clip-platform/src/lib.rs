@@ -1,3 +1,4 @@
+#![allow(clippy::collapsible_if)]
 pub mod audio;
 pub mod autostart;
 pub mod desktop;

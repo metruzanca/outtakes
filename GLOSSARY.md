@@ -26,4 +26,4 @@
 - **Share record**: The per-clip, per-preset state stored in the sidecar with share copy path, public URL, upload status, and source file signature.
 - **Public base URL**: The configured base address that serves stored share objects to viewers.
 - **Daemon (`clipd`)**: The background process owning the tray, recorder, hotkeys, library jobs, uploads, and D-Bus API.
-- **UI (`clip`)**: The GTK4 window process that presents the library, player, trim, share, and settings.
+- **UI (`clip`)**: The Rust egui window process that presents the library, video player, trim, share, and settings.

@@ -1,3 +1,4 @@
+#![allow(clippy::collapsible_if)]
 use std::path::Path;
 
 /// One decoded video frame in RGBA order.

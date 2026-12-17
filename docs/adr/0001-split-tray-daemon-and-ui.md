@@ -1,5 +1,7 @@
 # 0001: Split the tray daemon and GTK UI into two processes
 
+> Superseded in part by ADR 0007 (Rust workspace and egui UI). The two-process split remains.
+
 ## Context
 
 Clip must keep recording and the tray indicator available while the window is closed, just like Overheard. Embedding GTK and GStreamer in the recorder process would keep their memory alive while only the tray is needed, and closing the window could not release GTK resources.

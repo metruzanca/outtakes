@@ -4,10 +4,10 @@ Flatpak releases are driven by tags. Pushing a `v*` tag is the only way to publi
 
 ## Steps
 
-1. Bump the version in `internal/clip/ids.go`:
+1. Bump the version in `crates/clip-core/src/ids.rs`:
 
-   ```go
-   const Version = "0.1.0"
+   ```rust
+   pub const VERSION: &str = "0.1.0";
    ```
 
 2. Commit it:
@@ -23,7 +23,7 @@ Flatpak releases are driven by tags. Pushing a `v*` tag is the only way to publi
    git push origin v0.1.0
    ```
 
-The `Flatpak` workflow runs the CI checks first. Only when they pass does it check that the tag matches `const Version`, build the bundle, sign and publish it to the gh-pages repository, and attach the `.flatpak` bundle to a GitHub Release. Users get updates through `flatpak update`.
+The `Flatpak` workflow runs the CI checks first. Only when they pass does it check that the tag matches `VERSION`, build the bundle, sign and publish it to the gh-pages repository, and attach the `.flatpak` bundle to a GitHub Release. Users get updates through `flatpak update`.
 
 ## Notes
 

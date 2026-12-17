@@ -301,12 +301,7 @@ impl Config {
             .trim()
             .trim_end_matches('/')
             .to_string();
-        if self.sound.volume < 0.0 {
-            self.sound.volume = 0.0;
-        }
-        if self.sound.volume > 1.0 {
-            self.sound.volume = 1.0;
-        }
+        self.sound.volume = self.sound.volume.clamp(0.0, 1.0);
         for game in &mut self.games.custom {
             *game = normalize_custom_game(game.clone());
         }

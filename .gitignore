@@ -1,6 +1,7 @@
 /reference/
 /.dev/
 /.flatpak-builder/
+/target/
 /result
 /clip
 /clipd

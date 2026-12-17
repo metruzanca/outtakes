@@ -1,3 +1,4 @@
+#![allow(clippy::collapsible_if)]
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 

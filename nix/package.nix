@@ -1,66 +1,70 @@
 { lib
-, buildGoModule
-, runCommand
-, wrapGAppsHook4
+, rustPlatform
 , pkg-config
-, gtk4
-, libadwaita
+, makeWrapper
 , glib
-, pango
-, gdk-pixbuf
-, cairo
-, graphene
-, harfbuzz
 , gst_all_1
-, pipewire
+, libGL
+, libX11
+, libXcursor
+, libXrandr
+, libXi
+, libxcb
+, libxkbcommon
+, wayland
 }:
 
 let
-  runtimeDeps = [
-    gtk4
-    libadwaita
-    glib
-    pango
-    gdk-pixbuf
-    cairo
-    graphene
-    harfbuzz
-    gst_all_1.gstreamer
+  plugins = [
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad
     gst_all_1.gst-libav
     gst_all_1.gst-plugins-rs
-    pipewire
   ];
-
-  # puregotk loads GTK libraries by filename from one directory. Collect the
-  # Nix store shared objects into a flat folder and point it at that.
-  puregotkLibs = runCommand "clip-puregotk-libs" { } ''
-    mkdir -p $out/lib
-    IFS=: read -ra dirs <<< "${lib.makeLibraryPath runtimeDeps}"
-    for d in "''${dirs[@]}"; do
-      if [ -d "$d" ]; then
-        for f in "$d"/*.so*; do
-          if [ -e "$f" ]; then
-            ln -sf "$f" "$out/lib/$(basename "$f")"
-          fi
-        done
-      fi
-    done
-  '';
+  runtimeLibs = [
+    glib
+    gst_all_1.gstreamer
+    gst_all_1.gst-plugins-base
+    libGL
+    libX11
+    libXcursor
+    libXrandr
+    libXi
+    libxcb
+    libxkbcommon
+    wayland
+  ];
 in
-buildGoModule {
+rustPlatform.buildRustPackage {
   pname = "clip";
   version = "0.1.0";
   src = lib.cleanSource ../.;
-  vendorHash = "sha256-ltd6maOzhADG7vfeXHo3gT8Owxn+PGyEU6XD6BrA6GI=";
 
-  nativeBuildInputs = [ pkg-config wrapGAppsHook4 ];
-  buildInputs = runtimeDeps;
+  cargoLock = {
+    lockFile = ../Cargo.lock;
+    outputHashes = {
+      "fastframe-tray-0.20.0" = "sha256-bv+/yP0IoraBBOQ2xraTxUIKByyb1qYo6ToXsG1pIKs=";
+    };
+  };
 
-  subPackages = [ "cmd/clip" "cmd/clipd" ];
-  ldflags = [ "-s" "-w" ];
+  nativeBuildInputs = [ pkg-config makeWrapper ];
+  buildInputs = runtimeLibs ++ [
+    gst_all_1.gstreamer.dev
+    gst_all_1.gst-plugins-base.dev
+    glib.dev
+  ];
+
+  cargoBuildFlags = [ "--workspace" ];
+  doCheck = false;
+
+  installPhase = ''
+    runHook preInstall
+    mkdir -p "$out/bin"
+    cp target/*/release/clip "$out/bin/clip"
+    cp target/*/release/clipd "$out/bin/clipd"
+    runHook postInstall
+  '';
 
   postInstall = ''
     install -Dm644 data/io.github.metruzanca.Clip.desktop \
@@ -72,11 +76,12 @@ buildGoModule {
     done
   '';
 
-  preFixup = ''
-    gappsWrapperArgs+=(
-      --set PUREGOTK_LIB_FOLDER "${puregotkLibs}/lib"
-      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" [ gst_all_1.gst-plugins-base gst_all_1.gst-plugins-good gst_all_1.gst-plugins-bad gst_all_1.gst-libav gst_all_1.gst-plugins-rs ]}"
-    )
+  postFixup = ''
+    pluginPath="${lib.makeSearchPath "lib/gstreamer-1.0" plugins}"
+    libPath="${lib.makeLibraryPath runtimeLibs}"
+    wrapProgram "$out/bin/clip" \
+      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "$pluginPath" \
+      --prefix LD_LIBRARY_PATH : "$libPath"
   '';
 
   meta = with lib; {

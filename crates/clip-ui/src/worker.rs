@@ -7,6 +7,7 @@ use clip_core::{ClipView, DAEMON_BUS_NAME};
 use clip_rpc::{RpcClient, SettingsUpdate, SettingsView, Status};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum ClientCommand {
     SaveClip,
@@ -41,6 +42,7 @@ pub enum ClientCommand {
     Shutdown,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum UiEvent {
     Connection(Result<Status, String>),

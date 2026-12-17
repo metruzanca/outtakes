@@ -2,7 +2,7 @@
 
 Instant-replay game clipping for Linux with multi-track audio, non-destructive trim, and S3-compatible sharing.
 
-Press **F9** while playing to save the last 30 seconds. Clip runs a native GTK4 window plus a tray daemon, keeps `gpu-screen-recorder` recording the full display in a 2 minute replay buffer, and stops recording when you quit from the tray.
+Press **F9** while playing to save the last 30 seconds. Clip runs a native Rust egui window plus a tray daemon, keeps `gpu-screen-recorder` recording the full display in a 2 minute replay buffer, and stops recording when you quit from the tray.
 
 ## Features
 
@@ -12,7 +12,7 @@ Press **F9** while playing to save the last 30 seconds. Clip runs a native GTK4 
 - **Non-destructive exact trim.** Drag the two handles on the visual timeline or click the bar to preview; start and end timestamp fields stay in sync with the handles for fine-tuning. Trims re-encode a new version with exact in and out points and preserve every audio track. The original and older trims stay in the version list.
 - **Share presets.** Produce Good (1080p H.264/AAC around 8 Mbps), Small (720p around 4 Mbps), or an Original remux. Share copies are cached under `shares/` and reused when the active version and preset did not change.
 - **S3-compatible upload.** Upload a share copy to MinIO, Cloudflare R2, Backblaze B2 or AWS S3 with static credentials. Links are permanent public URLs built from your configured public base URL.
-- **Native desktop UX.** A GTK4 window with clip library, video player, trim controls, share status and settings, plus a StatusNotifierItem tray icon with Open Clip, Save clip now, and Quit.
+- **Native desktop UX.** A Rust egui/fastframe window with clip library, video player, trim controls, share status and settings, plus a StatusNotifierItem tray icon with Open Clip, Save clip now, and Quit.
 
 ## Install
 
@@ -46,21 +46,21 @@ Build and install locally with `mise run build-flatpak` (requires `flatpak-build
 
 ```sh
 nix-shell
-go build ./cmd/clip ./cmd/clipd
+cargo build --workspace --release
 ```
 
 Run the daemon and window:
 
 ```sh
-./clipd &
-./clip
+./target/release/clipd &
+./target/release/clip
 ```
 
 ## Usage
 
 - **F9** saves a clip. The hotkey is read directly from `/dev/input/event*`, so your user must be in the `input` group. Configure another key in Settings.
 - **Tray icon.** Red circle-fading-play means recording is healthy; the idle icon (white on GNOME, symbolic elsewhere) means the recorder is starting, saving, or in error. Menu items: Open Clip, Save clip now, Quit. Quit stops `gpu-screen-recorder` before the daemon exits.
-- **Window close.** Closing the GTK window exits only the UI. The tray daemon and recording keep running. Quit from the tray stops both. If no tray is available, closing the window also quits the daemon so nothing is left recording without a visible indicator.
+- **Window close.** Closing the window exits only the UI. The tray daemon and recording keep running. Quit from the tray stops both. If no tray is available, closing the window also quits the daemon so nothing is left recording without a visible indicator.
 - **Main window.** Library list with search on the left; selected clip video player, details, trim, versions, share and delete actions on the right. Settings has recording, audio tracks, game list, S3, sound, hotkey, and autostart options.
 
 ### Audio roles
@@ -114,8 +114,8 @@ Inside the Flatpak these follow the sandbox home under `~/.var/app/io.github.met
 
 ## Architecture
 
-- `clipd` (no GTK) owns the StatusNotifierItem tray, the `gpu-screen-recorder` child, the evdev hotkey listener, clip finalization, library operations, ffmpeg jobs, S3 uploads, autostart, and the D-Bus API.
-- `clip` is a puregotk GTK4 application that talks to `clipd` over the session bus, plays clips with `GtkVideo` (which embeds the GtkMediaFile paintables and controls), and shows the library and settings. It launches `clipd` automatically if absent.
+- `clipd` owns the StatusNotifierItem tray, the `gpu-screen-recorder` child, the evdev hotkey listener, clip finalization, library operations, ffmpeg jobs, S3 uploads, autostart, and the D-Bus API.
+- `clip` is an egui/fastframe application that talks to `clipd` over the session bus, renders video frames from GStreamer `playbin`/`appsink` into an egui texture, and shows the library and settings. It launches `clipd` automatically if absent.
 - Capture uses GSR's IPC socket (`-ipc`) and `gsr-cli save-replay <seconds>`, which waits for the flush and prints the saved path. Because GSR saves a little more than the requested window for keyframe alignment, `clipd` finalizes the raw file with `ffmpeg` in one pass: it cuts the last configured seconds exactly (NVENC first, libx264 fallback when trimming is needed), adds the derived Mix AAC track as track 1, and preserves the source tracks with their names in an H.264/AAC MP4 with faststart. Short buffers that need no cut keep their video stream copied without re-encoding.
 - Trim uses `ffmpeg` to re-encode exact ranges, trying `h264_nvenc` and falling back to `libx264`, preserving all audio tracks.
 - Share encoding and upload run asynchronously in `clipd`; the UI polls clip state every second.
@@ -130,9 +130,9 @@ All development commands live in `mise.toml`:
 mise dev             # build local binaries and run the app in dev mode
 mise dev-stop        # stop the local dev tray daemon
 mise build           # build the UI and daemon binaries
-mise fmt             # format Go files
-mise test            # run Go tests in the Nix dev shell
-mise check           # gofmt, AppStream validation, ADR numbering, go vet, go test, build
+mise fmt             # format Rust source files
+mise test            # run Rust workspace tests in the Nix dev shell
+mise check           # rustfmt, clippy, AppStream validation, ADR numbering, cargo test, cargo build
 mise smoke-rpc       # daemon D-Bus smoke test on a private bus with fake GSR
 mise build-flatpak   # build and install the local Flatpak
 ```
@@ -141,7 +141,7 @@ Tests are hermetic and need no display or capture device.
 
 ## Credits
 
-- The bundled game list in `internal/clip/games.json` is seeded from [Vice](https://github.com/splitshotz/Vice) (GPL-3.0-or-later). Names and process match strings are data; add your own games in Settings.
+- The bundled game list in `crates/clip-core/assets/games.json` is seeded from [Vice](https://github.com/splitshotz/Vice) (GPL-3.0-or-later). Names and process match strings are data; add your own games in Settings.
 - Capture runs on [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder) by dec05eba.
-- UI uses [puregotk](https://codeberg.org/puregotk/puregotk) bindings for GTK4 and libadwaita.
+- UI uses [egui](https://github.com/emilk/egui) and [fastframe](https://fastframe.dev) crates, with GStreamer for video playback.
 - The app and tray icons are adapted from Lucide `circle-fading-play` under the ISC license (see `data/icons/LICENSE-LUCIDE`).

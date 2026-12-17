@@ -1,5 +1,7 @@
 # 0005: Flatpak orchestrates host capture tools
 
+> Superseded in part by ADR 0007 and ADR 0008 (Rust/egui/Flatpak host tools remain; GTK/Go specifics are obsolete).
+
 ## Context
 
 Clip depends on `gpu-screen-recorder`, `gsr-cli`, `ffmpeg`, `ffprobe` and `pw-play` plus PipeWire application audio and evdev access. Bundling and configuring GPU capture inside the Flatpak sandbox would duplicate the host setup and complicate driver and portal access. The user runs NixOS with these tools on the host and wants both Nix and Flatpak packaging with a full release pipeline.

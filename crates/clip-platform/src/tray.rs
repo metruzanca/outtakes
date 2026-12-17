@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
-use fastframe_tray::IconColour as Colour;
 use fastframe_tray::{Config as TrayConfig, Event, IconColour, MenuItem, Tray};
 use image::imageops::FilterType;
 
 const IDLE_PNG: &[u8] = include_bytes!("../assets/icon-idle.png");
+const IDLE_SYMBOLIC_PNG: &[u8] = include_bytes!("../assets/icon-idle-symbolic.png");
 const RECORDING_PNG: &[u8] = include_bytes!("../assets/icon-recording.png");
 
 fn render_icon(png: &[u8], size: usize) -> Vec<u8> {
@@ -19,6 +19,10 @@ fn render_icon(png: &[u8], size: usize) -> Vec<u8> {
 
 fn draw_idle(size: usize) -> Vec<u8> {
     render_icon(IDLE_PNG, size)
+}
+
+fn draw_idle_symbolic(size: usize) -> Vec<u8> {
+    render_icon(IDLE_SYMBOLIC_PNG, size)
 }
 
 fn draw_recording(size: usize) -> Vec<u8> {
@@ -64,7 +68,6 @@ impl ClipTray {
         };
         let mut traw = Tray::spawn(config, wake)?;
         traw.set_icon_colour(IconColour::Original);
-        let _ = Colour::Original;
         Some(Self {
             traw,
             healthy: None,
@@ -101,8 +104,10 @@ impl ClipTray {
         if self.healthy != Some(healthy) || self.saving != Some(saving) {
             if healthy && !saving {
                 self.traw.set_icon(draw_recording, None);
-            } else {
+            } else if crate::desktop::is_gnome() {
                 self.traw.set_icon(draw_idle, None);
+            } else {
+                self.traw.set_icon(draw_idle_symbolic, None);
             }
         }
         self.traw.set_enabled("save", !saving);
@@ -207,7 +212,6 @@ mod imp {
                 }
                 match open(&dev, OFlag::O_RDONLY | OFlag::O_CLOEXEC, Mode::empty()) {
                     Ok(fd) => {
-                        let key = key;
                         let cb = Arc::clone(&on_press);
                         let logf = Arc::clone(&logf);
                         let cancel = Arc::clone(&cancel);

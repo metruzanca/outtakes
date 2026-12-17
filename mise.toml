@@ -1,22 +1,15 @@
 [tools]
-go = "1.27.5"
 rust = "1.98.1"
 
 [tasks.check]
-description = "Format, vet and test the module, and validate metadata"
+description = "Format, lint, test, build, and validate metadata"
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 nix-shell --run '
 set -eu
-go_files=$(git ls-files --cached --others --exclude-standard "*.go")
-if [ -n "$go_files" ]; then
-  unformatted=$(printf "%s\n" "$go_files" | xargs -r gofmt -l)
-  if [ -n "$unformatted" ]; then
-    printf "%s\n" "$unformatted"
-    exit 1
-  fi
-fi
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 appstreamcli validate --no-net data/io.github.metruzanca.Clip.metainfo.xml
 adr_numbers=$(ls docs/adr 2>/dev/null | sed -nE "s/^([0-9]{4}[a-z]?)-.*/\1/p")
 dups=$(printf "%s\n" "$adr_numbers" | sort | uniq -d)
@@ -24,9 +17,8 @@ if [ -n "$dups" ]; then
   printf "duplicate ADR numbers: %s\n" "$dups"
   exit 1
 fi
-go vet ./...
-go test ./...
-go build ./...
+cargo test --workspace
+cargo build --workspace
 '
 '''
 
@@ -35,37 +27,37 @@ description = "Exercise the daemon D-Bus API on a private bus, without a display
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-bin="$PWD/.dev/bin"
-mkdir -p "$bin"
-go build -o "$bin/clipd" ./cmd/clipd
-nix-shell --run "dbus-run-session -- scripts/smoke-rpc.sh '$bin/clipd' '$PWD/.dev/smoke-rpc.log'"
+target="$PWD/.dev/target"
+mkdir -p "$target"
+nix-shell --run "cargo build -p clip-daemon --target-dir '$target'"
+nix-shell --run "dbus-run-session -- scripts/smoke-rpc.sh '$target/debug/clipd' '$PWD/.dev/smoke-rpc.log'"
 '''
 
 [tasks.fmt]
-description = "Format Go source files"
+description = "Format Rust source files"
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-files=$(git ls-files --cached --others --exclude-standard "*.go")
-if [ -n "$files" ]; then
-  printf "%s\n" "$files" | xargs -r gofmt -w
-fi
+cargo fmt --all
 '''
 
 [tasks.test]
-description = "Run Go tests in the Nix dev shell"
+description = "Run Rust workspace tests in the Nix dev shell"
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-nix-shell --run 'go test ./...'
+nix-shell --run 'cargo test --workspace'
 '''
 
 [tasks.build]
-description = "Build the UI and tray daemon binaries"
+description = "Build clip and clipd release binaries"
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-go build ./cmd/clip ./cmd/clipd
+target="$PWD/.dev/target"
+nix-shell --run "cargo build --workspace --release --target-dir '$target'"
+cp "$target/release/clip" "$PWD/clip"
+cp "$target/release/clipd" "$PWD/clipd"
 '''
 
 [tasks.dev]
@@ -74,9 +66,11 @@ run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 bin="$PWD/.dev/bin"
-mkdir -p "$bin"
-go build -o "$bin/clipd" ./cmd/clipd
-go build -o "$bin/clip" ./cmd/clip
+target="$PWD/.dev/target"
+mkdir -p "$bin" "$target"
+nix-shell --run "cargo build --workspace --target-dir '$target'"
+cp "$target/debug/clip" "$bin/clip"
+cp "$target/debug/clipd" "$bin/clipd"
 
 dev_daemon_pids() {
   for pid in $(pgrep -x clipd 2>/dev/null || true); do
@@ -97,7 +91,7 @@ if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedeskt
   exit 1
 fi
 
-setsid "$bin/clipd" >"$PWD/.dev/clipd.log" 2>&1 &
+setsid nix-shell --run "exec '$bin/clipd'" >"$PWD/.dev/clipd.log" 2>&1 &
 for _ in $(seq 1 50); do
   if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
       --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
@@ -115,7 +109,7 @@ quoted_args=""
 for arg in "$@"; do
   quoted_args="$quoted_args $(printf '%q' "$arg")"
 done
-exec nix-shell --run "exec \"$bin/clip\"$quoted_args"
+exec nix-shell --run "exec '$bin/clip'$quoted_args"
 '''
 
 [tasks.dev-stop]

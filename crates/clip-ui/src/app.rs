@@ -418,6 +418,7 @@ impl ClipApp {
         self.video_size = None;
         self.video_playing = false;
         self.video_error = None;
+        self.video_needs_frame = false;
         if let Some(player) = self.player.as_mut() {
             player.stop();
             if !path.is_empty() {
