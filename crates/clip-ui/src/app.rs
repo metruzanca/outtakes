@@ -786,6 +786,18 @@ impl ClipApp {
                 ui.visuals().weak_text_color()
             };
             ui.label(RichText::new(status_text).small().color(color));
+            ui.add_space(12.0);
+            let save_disabled = self
+                .status
+                .as_ref()
+                .map(|s| !s.error.is_empty())
+                .unwrap_or(false);
+            if ui
+                .add(Button::primary("Save clip now").disabled(save_disabled))
+                .clicked()
+            {
+                self.send(ClientCommand::SaveClip);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(Button::new("Settings").selected(self.page == Page::Settings))
@@ -974,23 +986,6 @@ impl ClipApp {
             });
             return;
         };
-        ui.horizontal(|ui| {
-            let saving = self.status.as_ref().map(|s| s.saving).unwrap_or(false);
-            let disabled = self
-                .status
-                .as_ref()
-                .map(|s| !s.error.is_empty())
-                .unwrap_or(false);
-            if ui
-                .add(Button::primary("Save clip now").disabled(disabled))
-                .clicked()
-            {
-                self.send(ClientCommand::SaveClip);
-            }
-            if saving {
-                ui.label("Saving clip...");
-            }
-        });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if self.editing_title {
