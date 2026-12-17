@@ -224,6 +224,7 @@ impl VideoPlayer for GstPlayer {
             .pipeline
             .set_state(gst::State::Playing)
             .map_err(|e| format!("play: {e}"))?;
+        inner.eos.store(false, Ordering::SeqCst);
         inner.playing.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -250,6 +251,7 @@ impl VideoPlayer for GstPlayer {
             .pipeline
             .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, pos)
             .map_err(|e| format!("seek: {e}"))?;
+        inner.eos.store(false, Ordering::SeqCst);
         // Keep the latest frame until a new one arrives to avoid a blank
         // flash; GStreamer will replace it after the flush.
         let _ = &inner.latest_frame;

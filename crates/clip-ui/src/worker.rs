@@ -12,6 +12,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 pub enum ClientCommand {
     SaveClip,
     UpdateClip {
+        label: &'static str,
         id: String,
         title: String,
         game: String,
@@ -141,12 +142,12 @@ pub fn spawn_worker(ctx: egui::Context, init: Option<ClipView>) -> (Worker, Rece
                                     let _ = thread_evt.send(UiEvent::Simple { label: "Save clip", result });
                                     ctx.request_repaint();
                                 }
-                                ClientCommand::UpdateClip { id, title, game, tags } => {
+                                ClientCommand::UpdateClip { label, id, title, game, tags } => {
                                     let result = match &client {
                                         Some(c) => c.update_clip(&id, &title, &game, &tags).await.map_err(|e| e.to_string()),
                                         None => Err("Clip daemon is not connected".to_string()),
                                     };
-                                    let _ = thread_evt.send(UiEvent::Updated { label: "Save details", result });
+                                    let _ = thread_evt.send(UiEvent::Updated { label, result });
                                     ctx.request_repaint();
                                 }
                                 ClientCommand::TrimClip { id, start, end } => {

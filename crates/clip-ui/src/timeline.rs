@@ -20,6 +20,7 @@ pub struct TimelineOutput {
     pub seek: Option<f64>,
     pub start_changed: bool,
     pub end_changed: bool,
+    pub loop_start: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -142,10 +143,9 @@ pub fn show(
         }
     }
     if response.drag_stopped() {
-        if state.dragging == 1 {
+        if state.dragging == 1 || state.dragging == 2 {
             output.seek = Some(*start);
-        } else if state.dragging == 2 {
-            output.seek = Some(*end);
+            output.loop_start = true;
         }
         state.dragging = 0;
     }

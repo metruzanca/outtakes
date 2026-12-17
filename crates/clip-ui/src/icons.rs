@@ -5,5 +5,8 @@ fastframe_icons::icons! {
         directory: "../../../data/icons/",
         Play => lucide "play",
         Pause => lucide "pause",
+        Edit => lucide "pencil",
+        Check => lucide "check",
+        Cancel => lucide "x",
     }
 }

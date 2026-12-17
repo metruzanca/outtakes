@@ -44,6 +44,8 @@ pub struct ClipApp {
     title_input: String,
     game_input: String,
     tags_input: String,
+    editing_title: bool,
+    focus_title: bool,
     trim_start_field: String,
     trim_end_field: String,
     trim_duration: f64,
@@ -130,6 +132,8 @@ impl ClipApp {
             title_input: String::new(),
             game_input: String::new(),
             tags_input: String::new(),
+            editing_title: false,
+            focus_title: false,
             trim_start_field: String::new(),
             trim_end_field: String::new(),
             trim_duration: 0.0,
@@ -237,7 +241,6 @@ impl ClipApp {
                     self.trimming = false;
                     match result {
                         Ok(view) => {
-                            self.set_message(format!("{label} complete"));
                             let id = view.meta.id.clone();
                             if let Some(existing) = self.clips.iter_mut().find(|c| c.meta.id == id)
                             {
@@ -245,8 +248,25 @@ impl ClipApp {
                             } else {
                                 self.clips.insert(0, view.clone());
                             }
-                            self.selected_id = id.clone();
-                            self.load_detail(ctx, view);
+                            match label {
+                                "Save title" => {
+                                    self.editing_title = false;
+                                    self.focus_title = false;
+                                    self.title_input = view.meta.title.clone();
+                                    self.set_message("Title saved");
+                                }
+                                "Save details" => {
+                                    self.title_input = view.meta.title.clone();
+                                    self.game_input = view.meta.game.clone();
+                                    self.tags_input = view.meta.tags.join(", ");
+                                    self.set_message("Details saved");
+                                }
+                                _ => {
+                                    self.set_message(format!("{label} complete"));
+                                    self.selected_id = id;
+                                    self.load_detail(ctx, view);
+                                }
+                            }
                         }
                         Err(err) => self.set_error(format!("{label}: {err}")),
                     }
@@ -395,6 +415,8 @@ impl ClipApp {
         self.title_input = view.meta.title.clone();
         self.game_input = view.meta.game.clone();
         self.tags_input = view.meta.tags.join(", ");
+        self.editing_title = false;
+        self.focus_title = false;
         self.reset_trim(view.meta.duration);
         self.version_choices = view.meta.versions.clone();
         self.version_idx = self
@@ -450,6 +472,27 @@ impl ClipApp {
         }
     }
 
+    fn start_trim_loop(&mut self) {
+        if self.trim_duration < MIN_TRIM_SECONDS || self.trim_end <= self.trim_start {
+            return;
+        }
+        self.seek_video(self.trim_start);
+        let mut error = None;
+        let mut playing = false;
+        if let Some(player) = self.player.as_mut() {
+            if !player.is_playing() {
+                if let Err(err) = player.play() {
+                    error = Some(format!("Playback: {err}"));
+                }
+            }
+            playing = player.is_playing();
+        }
+        self.video_playing = playing;
+        if let Some(err) = error {
+            self.set_error(err);
+        }
+    }
+
     fn toggle_play(&mut self) {
         let mut error = None;
         let mut playing = false;
@@ -479,9 +522,22 @@ impl ClipApp {
             last_frame = Some(frame);
         }
         let error = player.error();
-        let playing = player.is_playing();
+        let mut playing = player.is_playing();
         let eos = player.eos();
-        if eos && playing {
+        if playing && self.trim_duration >= MIN_TRIM_SECONDS && self.trim_end > self.trim_start {
+            let position = player.position().unwrap_or(0.0);
+            let near_end = position >= self.trim_end - 0.015;
+            if near_end || eos {
+                if player.seek(self.trim_start).is_ok() {
+                    if !player.is_playing() {
+                        let _ = player.play();
+                    }
+                    playing = true;
+                    self.video_needs_frame = true;
+                }
+            }
+        }
+        if eos && playing && self.trim_end <= self.trim_start {
             let _ = player.pause();
             self.video_playing = false;
         } else {
@@ -935,11 +991,62 @@ impl ClipApp {
             }
         });
         ui.add_space(6.0);
-        ui.label(
-            RichText::new(Self::display_title(&view.meta))
-                .size(22.0)
-                .strong(),
-        );
+        ui.horizontal(|ui| {
+            if self.editing_title {
+                let resp = Input::new(&mut self.title_input).width(360.0).show(ui);
+                if self.focus_title {
+                    resp.response.request_focus();
+                    self.focus_title = false;
+                }
+                let tint = ui.visuals().text_color();
+                let save = ui
+                    .add(
+                        Button::icon_only(Icons::Check.image(tint, 16.0))
+                            .tooltip("Save title")
+                            .accessibility_label("Save title"),
+                    )
+                    .clicked();
+                let cancel = ui
+                    .add(
+                        Button::icon_only(Icons::Cancel.image(tint, 16.0))
+                            .tooltip("Cancel")
+                            .accessibility_label("Cancel title editing"),
+                    )
+                    .clicked();
+                let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if cancel || escape {
+                    self.editing_title = false;
+                    self.focus_title = false;
+                    self.title_input = view.meta.title.clone();
+                } else if resp.submitted || save {
+                    let id = self.selected_id.clone();
+                    self.send(ClientCommand::UpdateClip {
+                        label: "Save title",
+                        id,
+                        title: self.title_input.clone(),
+                        game: view.meta.game.clone(),
+                        tags: view.meta.tags.join(", "),
+                    });
+                }
+            } else {
+                ui.label(
+                    RichText::new(Self::display_title(&view.meta))
+                        .size(22.0)
+                        .strong(),
+                );
+                let tint = ui.visuals().text_color();
+                let edit = ui.add(
+                    Button::icon_only(Icons::Edit.image(tint, 16.0))
+                        .tooltip("Edit title")
+                        .accessibility_label("Edit title"),
+                );
+                if edit.clicked() {
+                    self.editing_title = true;
+                    self.focus_title = true;
+                    self.title_input = view.meta.title.clone();
+                }
+            }
+        });
         let mut meta_parts = vec![format!("{:.1}s", view.meta.duration)];
         if view.meta.width > 0 && view.meta.height > 0 {
             meta_parts.push(format!("{}x{}", view.meta.width, view.meta.height));
@@ -1049,7 +1156,9 @@ impl ClipApp {
                     if output.start_changed || output.end_changed {
                         self.set_trim_fields();
                     }
-                    if let Some(sec) = output.seek {
+                    if output.loop_start {
+                        self.start_trim_loop();
+                    } else if let Some(sec) = output.seek {
                         self.seek_video(sec);
                     }
                 }
@@ -1063,67 +1172,31 @@ impl ClipApp {
         );
         ui.add_space(6.0);
 
-        // Details
-        let meta_group = GroupBox::new().title("Details").show(ui, |ui| {
-            ui.set_max_width(680.0);
-            ui.label("Title");
-            ui.add(Input::new(&mut self.title_input));
-            ui.label("Game");
-            ui.add(Input::new(&mut self.game_input));
-            ui.label("Tags");
-            ui.add(Input::new(&mut self.tags_input));
-            if ui.add(Button::primary("Save details")).clicked() {
-                let id = self.selected_id.clone();
-                self.send(ClientCommand::UpdateClip {
-                    id,
-                    title: self.title_input.clone(),
-                    game: self.game_input.clone(),
-                    tags: self.tags_input.clone(),
-                });
-            }
-        });
-        let _ = meta_group;
-        ui.add_space(10.0);
-
-        // Trim
-        GroupBox::new().title("Trim").show(ui, |ui| {
-            ui.set_max_width(720.0);
-            ui.label(
-                RichText::new("Drag the two handles or click the bar to preview. Edit timestamps to fine-tune. Creates an exact trimmed version; the original stays in Versions.")
-                    .small()
-                    .weak(),
-            );
-            let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
-            ui.label(
-                RichText::new(format!(
-                    "Selected {} of {}",
-                    format_timestamp((self.trim_end - self.trim_start).max(0.0)),
-                    format_timestamp(self.trim_duration)
-                ))
-                .strong(),
-            );
-            ui.label("Start timestamp (m:ss.s or seconds)");
-            let start_resp = Input::new(&mut self.trim_start_field).show(ui);
-            ui.label("End timestamp (m:ss.s or seconds)");
-            let end_resp = Input::new(&mut self.trim_end_field).show(ui);
-            if !self.trim_syncing && can_trim {
-                if start_resp.response.changed() || end_resp.response.changed() {
-                    if let (Ok(s), Ok(e)) = (
-                        parse_timestamp(&self.trim_start_field),
-                        parse_timestamp(&self.trim_end_field),
-                    ) {
-                        let (s, e) = trim_range(s, e, self.trim_duration);
-                        self.trim_start = s;
-                        self.trim_end = e;
-                    }
-                }
-                if start_resp.submitted || end_resp.submitted {
-                    if let Ok((s, _)) = self.read_trim_fields() {
-                        self.seek_video(s);
-                    }
-                }
-            }
-            ui.horizontal(|ui| {
+        // Trim controls directly below the seek bar.
+        let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
+        let trim_row_width = ui.available_width();
+        let mut start_resp = None;
+        let mut end_resp = None;
+        ui.allocate_ui_with_layout(
+            egui::vec2(trim_row_width, 36.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(RichText::new("Start").small().weak());
+                start_resp = Some(
+                    Input::new(&mut self.trim_start_field)
+                        .width(110.0)
+                        .placeholder("m:ss.s")
+                        .show(ui),
+                );
+                ui.add_space(6.0);
+                ui.label(RichText::new("End").small().weak());
+                end_resp = Some(
+                    Input::new(&mut self.trim_end_field)
+                        .width(110.0)
+                        .placeholder("m:ss.s")
+                        .show(ui),
+                );
+                ui.add_space(8.0);
                 if ui
                     .add(Button::primary("Trim clip").disabled(self.trimming || !can_trim))
                     .clicked()
@@ -1167,8 +1240,61 @@ impl ClipApp {
                         }
                     }
                 }
-            });
+            },
+        );
+        if let (Some(start_resp), Some(end_resp)) = (start_resp, end_resp) {
+            if !self.trim_syncing && can_trim {
+                if start_resp.response.changed() || end_resp.response.changed() {
+                    if let (Ok(s), Ok(e)) = (
+                        parse_timestamp(&self.trim_start_field),
+                        parse_timestamp(&self.trim_end_field),
+                    ) {
+                        let (s, e) = trim_range(s, e, self.trim_duration);
+                        self.trim_start = s;
+                        self.trim_end = e;
+                    }
+                }
+                if start_resp.submitted || end_resp.submitted {
+                    if let Ok((s, _)) = self.read_trim_fields() {
+                        self.seek_video(s);
+                    }
+                }
+            }
+        }
+        if can_trim {
+            ui.label(
+                RichText::new(format!(
+                    "Selected {} of {}",
+                    format_timestamp((self.trim_end - self.trim_start).max(0.0)),
+                    format_timestamp(self.trim_duration)
+                ))
+                .small()
+                .weak(),
+            );
+        }
+        ui.add_space(10.0);
+
+        // Details
+        let meta_group = GroupBox::new().title("Details").show(ui, |ui| {
+            ui.set_max_width(680.0);
+            ui.label("Title");
+            ui.add(Input::new(&mut self.title_input));
+            ui.label("Game");
+            ui.add(Input::new(&mut self.game_input));
+            ui.label("Tags");
+            ui.add(Input::new(&mut self.tags_input));
+            if ui.add(Button::primary("Save details")).clicked() {
+                let id = self.selected_id.clone();
+                self.send(ClientCommand::UpdateClip {
+                    label: "Save details",
+                    id,
+                    title: self.title_input.clone(),
+                    game: self.game_input.clone(),
+                    tags: self.tags_input.clone(),
+                });
+            }
         });
+        let _ = meta_group;
         ui.add_space(10.0);
 
         // Share
