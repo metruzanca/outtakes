@@ -47,7 +47,7 @@ fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 egui = { version = "0.38", default-features = false }
 egui_extras = { version = "0.38", features = ["image", "svg"] }
-eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "glow", "wayland", "x11"] }
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
