@@ -82,8 +82,6 @@ pub struct ClipView {
     pub active_path: String,
     #[serde(default)]
     pub thumb_path: String,
-    #[serde(default)]
-    pub shares: std::collections::BTreeMap<String, ShareRecord>,
 }
 
 impl ClipMeta {
@@ -272,24 +270,22 @@ pub fn clip_view_for(
     meta: ClipMeta,
 ) -> ClipView {
     let active = active_path(clips_dir, &meta);
-    let mut view_shares = std::collections::BTreeMap::new();
-    for (preset, mut rec) in meta.shares.clone() {
+    let mut view_meta = meta;
+    for rec in view_meta.shares.values_mut() {
         if !rec.path.is_empty() && !std::path::Path::new(&rec.path).is_absolute() {
             rec.path = clips_dir.join(&rec.path).to_string_lossy().into_owned();
         }
-        view_shares.insert(preset, rec);
     }
-    let thumb = thumb_path(cache_dir, &meta.active_file);
+    let thumb = thumb_path(cache_dir, &view_meta.active_file);
     let thumb_path = if thumb.exists() {
         thumb.to_string_lossy().into_owned()
     } else {
         String::new()
     };
     ClipView {
-        meta,
+        meta: view_meta,
         active_path: active.to_string_lossy().into_owned(),
         thumb_path,
-        shares: view_shares,
     }
 }
 
@@ -411,4 +407,46 @@ pub fn has_current_share(clips_dir: &std::path::Path, meta: &ClipMeta, rec: &Sha
         return false;
     }
     clips_dir.join(&rec.path).exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_view_json_has_one_shares_field_and_roundtrips() {
+        let mut meta = ClipMeta {
+            schema_version: 1,
+            id: "Clip_test".to_string(),
+            created_at: "2026-12-17T01:00:00Z".to_string(),
+            active_file: "Clip_test.mp4".to_string(),
+            title: "Test".to_string(),
+            game: String::new(),
+            tags: vec![],
+            duration: 2.0,
+            width: 320,
+            height: 180,
+            tracks: vec!["Mix".to_string()],
+            versions: vec![],
+            shares: Default::default(),
+        };
+        meta.shares.insert(
+            "good".to_string(),
+            ShareRecord {
+                preset: "good".to_string(),
+                status: "done".to_string(),
+                url: "https://example.com/x.mp4".to_string(),
+                ..Default::default()
+            },
+        );
+        let view = ClipView {
+            meta,
+            active_path: "/tmp/Clip_test.mp4".to_string(),
+            thumb_path: String::new(),
+        };
+        let raw = serde_json::to_string(&view).unwrap();
+        assert_eq!(raw.matches("\"shares\"").count(), 1, "{raw}");
+        let parsed: ClipView = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.meta.shares["good"].status, "done");
+    }
 }

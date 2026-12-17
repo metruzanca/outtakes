@@ -1196,7 +1196,7 @@ impl ClipApp {
                 .get(self.share_preset_idx)
                 .map(|p| p.id)
                 .unwrap_or("good");
-            let rec = view.shares.get(preset_id);
+            let rec = view.meta.shares.get(preset_id);
             let (status_text, link) = match rec {
                 None => ("Not shared yet".to_string(), String::new()),
                 Some(rec) if rec.status.is_empty() => ("Not shared yet".to_string(), String::new()),
