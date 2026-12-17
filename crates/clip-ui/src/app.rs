@@ -524,6 +524,7 @@ impl ClipApp {
         let error = player.error();
         let mut playing = player.is_playing();
         let eos = player.eos();
+        let mut looped = false;
         if playing && self.trim_duration >= MIN_TRIM_SECONDS && self.trim_end > self.trim_start {
             let position = player.position().unwrap_or(0.0);
             let near_end = position >= self.trim_end - 0.015;
@@ -533,11 +534,12 @@ impl ClipApp {
                         let _ = player.play();
                     }
                     playing = true;
+                    looped = true;
                     self.video_needs_frame = true;
                 }
             }
         }
-        if eos && playing && self.trim_end <= self.trim_start {
+        if eos && !looped {
             let _ = player.pause();
             self.video_playing = false;
         } else {
