@@ -1042,6 +1042,15 @@ impl ClipApp {
                     self.title_input = view.meta.title.clone();
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(Button::destructive("Delete")).clicked() {
+                    self.confirm_delete = true;
+                }
+                if ui.add(Button::new("Open folder")).clicked() {
+                    let id = self.selected_id.clone();
+                    self.send(ClientCommand::RevealClip { id });
+                }
+            });
         });
         let mut meta_parts = vec![format!("{:.1}s", view.meta.duration)];
         if view.meta.width > 0 && view.meta.height > 0 {
@@ -1361,16 +1370,6 @@ impl ClipApp {
             );
         });
         ui.add_space(10.0);
-
-        ui.horizontal(|ui| {
-            if ui.add(Button::new("Open folder")).clicked() {
-                let id = self.selected_id.clone();
-                self.send(ClientCommand::RevealClip { id });
-            }
-            if ui.add(Button::destructive("Delete")).clicked() {
-                self.confirm_delete = true;
-            }
-        });
 
         let answer = AlertDialog::new("delete-clip")
             .title("Delete clip?")
