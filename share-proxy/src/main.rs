@@ -1,12 +1,14 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Router, serve};
+use futures_util::TryStreamExt as _;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
@@ -100,6 +102,22 @@ impl Config {
     }
 }
 
+struct Proxy {
+    config: Config,
+    client: reqwest::Client,
+}
+
+impl Proxy {
+    fn new(config: Config) -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent("clip-share-proxy/0.1")
+            .build()
+            .map_err(|err| format!("build HTTP client: {err}"))?;
+        Ok(Self { config, client })
+    }
+}
+
 fn percent_encode(value: &str, encode_slash: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -149,7 +167,12 @@ fn validate_key(cfg: &Config, key: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn presign_get_at(cfg: &Config, key: &str, now_epoch_secs: i64) -> Result<String, String> {
+fn presign_at(
+    cfg: &Config,
+    method: &str,
+    key: &str,
+    now_epoch_secs: i64,
+) -> Result<String, String> {
     let endpoint = url::Url::parse(&cfg.endpoint)
         .map_err(|_| format!("invalid ENDPOINT {:?}", cfg.endpoint))?;
     let scheme = endpoint.scheme();
@@ -215,7 +238,7 @@ fn presign_get_at(cfg: &Config, key: &str, now_epoch_secs: i64) -> Result<String
 
     let canonical_headers = format!("host:{authority}\n");
     let canonical_request = format!(
-        "GET\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD"
+        "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD"
     );
     let string_to_sign = format!(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
@@ -238,57 +261,149 @@ async fn health() -> impl IntoResponse {
     (StatusCode::OK, "ok\n")
 }
 
-async fn redirect(State(cfg): State<Arc<Config>>, Path(key): Path<String>) -> Response {
-    if let Err(message) = validate_key(&cfg, &key) {
-        return (StatusCode::BAD_REQUEST, message).into_response();
+fn error_response(status: StatusCode, message: &'static str) -> Response {
+    (status, message).into_response()
+}
+
+async fn content(
+    State(proxy): State<Arc<Proxy>>,
+    method: Method,
+    Path(key): Path<String>,
+    request_headers: HeaderMap,
+) -> Response {
+    let cfg = &proxy.config;
+    if let Err(message) = validate_key(cfg, &key) {
+        return error_response(StatusCode::BAD_REQUEST, message);
     }
+    let method_name = match method {
+        Method::GET => "GET",
+        Method::HEAD => "HEAD",
+        _ => return error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+    };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    match presign_get_at(&cfg, &key, now) {
-        Ok(location) => {
-            let Ok(location) = HeaderValue::from_str(&location) else {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "could not build redirect URL",
-                )
-                    .into_response();
-            };
-            let mut response = (StatusCode::FOUND, "redirecting\n").into_response();
-            response.headers_mut().insert(header::LOCATION, location);
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            response
-        }
+    let location = match presign_at(cfg, method_name, &key, now) {
+        Ok(location) => location,
         Err(err) => {
             eprintln!("clip-share-proxy: presign {key:?}: {err}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "could not sign URL").into_response()
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "could not sign URL");
+        }
+    };
+    let upstream_method = if method == Method::HEAD {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+    let mut upstream_request = proxy.client.request(upstream_method, &location);
+    if method == Method::GET
+        && let Some(range) = request_headers.get(header::RANGE)
+    {
+        upstream_request = upstream_request.header(reqwest::header::RANGE, range);
+    }
+    let upstream = match upstream_request.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            eprintln!("clip-share-proxy: fetch {key:?}: {err}");
+            return error_response(StatusCode::BAD_GATEWAY, "could not reach object storage");
+        }
+    };
+    let status = upstream.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return error_response(StatusCode::NOT_FOUND, "object not found");
+    }
+    if status != reqwest::StatusCode::OK
+        && status != reqwest::StatusCode::PARTIAL_CONTENT
+        && status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+    {
+        eprintln!("clip-share-proxy: upstream {key:?}: {status}");
+        return error_response(StatusCode::BAD_GATEWAY, "object storage request failed");
+    }
+    let upstream_headers = upstream.headers();
+    let mut response = Response::builder().status(status.as_u16());
+    let copy_headers = [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::CONTENT_RANGE,
+        header::ACCEPT_RANGES,
+        header::ETAG,
+        header::LAST_MODIFIED,
+    ];
+    for name in copy_headers {
+        if let Some(value) = upstream_headers.get(&name) {
+            response = response.header(&name, value);
         }
     }
+    if !upstream_headers.contains_key(header::CONTENT_TYPE) {
+        let content_type = if key.to_ascii_lowercase().ends_with(".mp4") {
+            "video/mp4"
+        } else {
+            "application/octet-stream"
+        };
+        response = response.header(header::CONTENT_TYPE, content_type);
+    }
+    if !upstream_headers.contains_key(header::ACCEPT_RANGES) {
+        response = response.header(header::ACCEPT_RANGES, "bytes");
+    }
+    let filename = key
+        .rsplit('/')
+        .next()
+        .unwrap_or("video.mp4")
+        .chars()
+        .map(|c| {
+            if c == '"' || c == '\\' || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>();
+    if let Ok(disposition) = HeaderValue::from_str(&format!("inline; filename=\"{filename}\"")) {
+        response = response.header(header::CONTENT_DISPOSITION, disposition);
+    }
+    response = response.header(header::CACHE_CONTROL, "public, max-age=300");
+    let mut response = response.body(Body::empty()).unwrap_or_else(|_| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not build response",
+        )
+    });
+    if method == Method::HEAD {
+        return response;
+    }
+    let stream = upstream.bytes_stream().map_err(std::io::Error::other);
+    *response.body_mut() = Body::from_stream(stream);
+    response
 }
 
-fn app(cfg: Arc<Config>) -> Router {
+fn app(proxy: Arc<Proxy>) -> Router {
     Router::new()
         .route("/healthz", get(health))
-        .route("/{*key}", get(redirect).head(redirect))
-        .with_state(cfg)
+        .route("/{*key}", get(content).head(content))
+        .with_state(proxy)
 }
 
 #[tokio::main]
 async fn main() {
     let cfg = match Config::from_env() {
-        Ok(cfg) => Arc::new(cfg),
+        Ok(cfg) => cfg,
         Err(err) => {
             eprintln!("clip-share-proxy: {err}");
             std::process::exit(1);
         }
     };
-    let addr = SocketAddr::from(([0, 0, 0, 0], cfg.port));
+    let proxy = match Proxy::new(cfg) {
+        Ok(proxy) => Arc::new(proxy),
+        Err(err) => {
+            eprintln!("clip-share-proxy: {err}");
+            std::process::exit(1);
+        }
+    };
+    let addr = SocketAddr::from(([0, 0, 0, 0], proxy.config.port));
     eprintln!(
         "clip-share-proxy: listening on {addr} for bucket {:?} at {:?} (path_style={})",
-        cfg.bucket, cfg.endpoint, cfg.path_style
+        proxy.config.bucket, proxy.config.endpoint, proxy.config.path_style
     );
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => listener,
@@ -297,7 +412,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(err) = serve(listener, app(cfg)).await {
+    if let Err(err) = serve(listener, app(proxy)).await {
         eprintln!("clip-share-proxy: serve: {err}");
         std::process::exit(1);
     }
@@ -335,7 +450,8 @@ mod tests {
 
     #[test]
     fn presigns_virtual_host_and_path_style() {
-        let virtual_url = presign_get_at(&config(false), "clips/a b.mp4", 1_700_000_000).unwrap();
+        let virtual_url =
+            presign_at(&config(false), "GET", "clips/a b.mp4", 1_700_000_000).unwrap();
         assert!(
             virtual_url.starts_with(
                 "https://my-bucket-hash.t3.storageapi.dev/clips/a%20b.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&"
@@ -354,7 +470,7 @@ mod tests {
         assert_eq!(signature.len(), 64);
         assert!(signature.bytes().all(|byte| byte.is_ascii_hexdigit()));
 
-        let path_url = presign_get_at(&config(true), "clips/a.mp4", 1_700_000_000).unwrap();
+        let path_url = presign_at(&config(true), "GET", "clips/a.mp4", 1_700_000_000).unwrap();
         assert!(
             path_url.starts_with(
                 "https://t3.storageapi.dev/my-bucket-hash/clips/a.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&"
@@ -362,13 +478,16 @@ mod tests {
             "{path_url}"
         );
         assert_ne!(virtual_url, path_url);
+        let head_url = presign_at(&config(false), "HEAD", "clips/a b.mp4", 1_700_000_000).unwrap();
+        assert_ne!(head_url, virtual_url);
+        assert!(head_url.contains("X-Amz-Signature="));
     }
 
     #[test]
     fn does_not_double_prefix_bucket_subdomain() {
         let mut cfg = config(false);
         cfg.endpoint = "https://my-bucket-hash.t3.storageapi.dev".to_string();
-        let url = presign_get_at(&cfg, "clips/a.mp4", 1_700_000_000).unwrap();
+        let url = presign_at(&cfg, "GET", "clips/a.mp4", 1_700_000_000).unwrap();
         assert!(url.starts_with("https://my-bucket-hash.t3.storageapi.dev/clips/a.mp4?"));
         assert!(!url.contains("my-bucket-hash.my-bucket-hash"));
     }

@@ -1,5 +1,7 @@
 # 0011: Presigning redirect proxy and virtual-hosted-style S3 support
 
+> Superseded in part by ADR 0012: the proxy now streams through instead of redirecting so Discord embeds and direct browser playback receive video responses directly.
+
 ## Context
 
 Railway Storage Buckets, like many S3-compatible services, are private. Clip builds permanent share links from a configured public base URL and uploads objects with static SigV4 credentials. Public bucket access is not available on Railway, while Railway's bucket egress is free and service egress is billed. Railway also uses virtual-hosted-style bucket URLs by default, contrary to Clip's original path-style-only uploader.

@@ -1,10 +1,17 @@
 # clip-share-proxy
 
 Small Railway service that sits in front of a private S3-compatible bucket and
-returns a fresh presigned GET URL for each shared Clip object URL.
+streams shared Clip objects through a fresh presigned bucket request.
 
-Requests to `GET /{key}` (and `HEAD`) validate the key and respond with a `302`
-redirect to a presigned bucket URL. `GET /healthz` returns `ok`.
+Requests to `GET /{key}` (and `HEAD`) validate the key, sign a bucket request,
+and stream the response back with its `Content-Type`, `Content-Length`, Range
+support, `Accept-Ranges` and inline `Content-Disposition`. Direct links play in
+a browser and embed as playable videos in Discord. `GET /healthz` returns `ok`.
+
+Streaming through the service means bytes count as Railway service egress,
+whereas a redirect would leave egress with the bucket. The direct response is
+kept because Discord embeds and direct browser playback need proper
+`video/mp4`, length and Range responses.
 
 ## Environment
 
@@ -31,3 +38,5 @@ redirect to a presigned bucket URL. `GET /healthz` returns `ok`.
 3. Expose a Railway domain for the service.
 4. In Clip Settings, set the S3 **Public base URL** to that domain and disable
    **Path-style URLs** for newer Railway buckets.
+5. Leave `ALLOWED_PREFIX` unset unless Clip is configured with a known path
+   prefix; otherwise links without that prefix return `400`.
