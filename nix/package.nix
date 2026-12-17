@@ -37,7 +37,7 @@ let
   ];
 in
 rustPlatform.buildRustPackage {
-  pname = "clip";
+  pname = "outtakes";
   version = "0.1.0";
   src = lib.cleanSource ../.;
 
@@ -61,16 +61,16 @@ rustPlatform.buildRustPackage {
   installPhase = ''
     runHook preInstall
     mkdir -p "$out/bin"
-    cp target/*/release/clip "$out/bin/clip"
-    cp target/*/release/clipd "$out/bin/clipd"
+    cp target/*/release/outtakes "$out/bin/outtakes"
+    cp target/*/release/outtakesd "$out/bin/outtakesd"
     runHook postInstall
   '';
 
   postInstall = ''
-    install -Dm644 data/io.github.metruzanca.Clip.desktop \
-      "$out/share/applications/io.github.metruzanca.Clip.desktop"
-    install -Dm644 data/io.github.metruzanca.Clip.metainfo.xml \
-      "$out/share/metainfo/io.github.metruzanca.Clip.metainfo.xml"
+    install -Dm644 data/io.github.metruzanca.Outtakes.desktop \
+      "$out/share/applications/io.github.metruzanca.Outtakes.desktop"
+    install -Dm644 data/io.github.metruzanca.Outtakes.metainfo.xml \
+      "$out/share/metainfo/io.github.metruzanca.Outtakes.metainfo.xml"
     for icon in data/icons/*.svg; do
       install -Dm644 "$icon" "$out/share/icons/hicolor/scalable/apps/$(basename "$icon")"
     done
@@ -79,16 +79,16 @@ rustPlatform.buildRustPackage {
   postFixup = ''
     pluginPath="${lib.makeSearchPath "lib/gstreamer-1.0" plugins}"
     libPath="${lib.makeLibraryPath runtimeLibs}"
-    wrapProgram "$out/bin/clip" \
+    wrapProgram "$out/bin/outtakes" \
       --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "$pluginPath" \
       --prefix LD_LIBRARY_PATH : "$libPath"
   '';
 
   meta = with lib; {
     description = "Instant-replay game clipping with multi-track audio";
-    homepage = "https://github.com/metruzanca/clip";
+    homepage = "https://github.com/metruzanca/outtakes";
     license = licenses.mit;
     platforms = platforms.linux;
-    mainProgram = "clip";
+    mainProgram = "outtakes";
   };
 }

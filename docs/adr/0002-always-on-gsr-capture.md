@@ -6,7 +6,7 @@ The original wish list included stopping the recorder when no game is running. F
 
 ## Decision
 
-`gpu-screen-recorder` is the only capture backend. It records the full display at 60 fps with a 120 second replay buffer, NVENC chosen automatically by GSR, MP4/AAC output. It starts when `clipd` starts and stops when `clipd` quits; there is no game-triggered arming. F9 and the tray call `gsr-cli -ipc ... save-replay <seconds>` to save the last 30 seconds. The game list only supplies tags, scanned from processes at save time.
+`gpu-screen-recorder` is the only capture backend. It records the full display at 60 fps with a 120 second replay buffer, NVENC chosen automatically by GSR, MP4/AAC output. It starts when `outtakesd` starts and stops when `outtakesd` quits; there is no game-triggered arming. F9 and the tray call `gsr-cli -ipc ... save-replay <seconds>` to save the last 30 seconds. The game list only supplies tags, scanned from processes at save time.
 
 ## Consequences
 

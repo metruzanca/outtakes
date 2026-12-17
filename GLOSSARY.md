@@ -7,7 +7,7 @@
 - **Version**: One physical MP4 belonging to a clip entry, either the original or a derived trim.
 - **Trim**: A non-destructive edit that creates a new version with exact in and out points while preserving all audio tracks.
 - **Library**: The collection of clip entries found by scanning sidecars in the clips folder.
-- **Tray icon**: The StatusNotifierItem owned by the daemon that shows recorder state and exposes Open Clip, Save clip now, and Quit.
+- **Tray icon**: The StatusNotifierItem owned by the daemon that shows recorder state and exposes Open Outtakes, Save clip now, and Quit.
 - **Recorder**: The `gpu-screen-recorder` child process kept alive by the daemon while it runs.
 - **Replay buffer**: The rolling in-memory recording window kept by the recorder, 120 seconds by default.
 - **Clip length**: How many seconds of the replay buffer a saved clip keeps, 30 seconds by default.
@@ -25,5 +25,5 @@
 - **Share copy**: A cached, single-audio-track MP4 produced for one share preset.
 - **Share record**: The per-clip, per-preset state stored in the sidecar with share copy path, public URL, upload status, and source file signature.
 - **Public base URL**: The configured base address that serves stored share objects to viewers.
-- **Daemon (`clipd`)**: The background process owning the tray, recorder, hotkeys, library jobs, uploads, and D-Bus API.
-- **UI (`clip`)**: The Rust egui window process that presents the library, video player, trim, share, and settings.
+- **Daemon (`outtakesd`)**: The background process owning the tray, recorder, hotkeys, library jobs, uploads, and D-Bus API.
+- **UI (`outtakes`)**: The Rust egui window process that presents the library, video player, trim, share, and settings.

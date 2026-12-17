@@ -31,7 +31,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Validate AppStream metadata
-        run: appstreamcli validate --no-net data/io.github.metruzanca.Clip.metainfo.xml
+        run: appstreamcli validate --no-net data/io.github.metruzanca.Outtakes.metainfo.xml
       - name: Check ADR numbering
         run: |
           adr_numbers=$(ls docs/adr 2>/dev/null | sed -nE "s/^([0-9]{4}[a-z]?)-.*/\1/p")

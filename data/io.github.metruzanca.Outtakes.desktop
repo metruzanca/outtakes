@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Outtakes
+Comment=Instant-replay game clipping
+Exec=outtakes
+Icon=io.github.metruzanca.Outtakes
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Recorder;
+Keywords=outtakes;clip;recording;game;replay;capture;
+StartupNotify=true
+StartupWMClass=io.github.metruzanca.Outtakes

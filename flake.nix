@@ -1,5 +1,5 @@
 {
-  description = "Clip: instant-replay game clipping for Linux";
+  description = "Outtakes: instant-replay game clipping for Linux";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -12,13 +12,13 @@
     in {
       packages = forAll (system: pkgs: {
         default = pkgs.callPackage ./nix/package.nix { };
-        clip = self.packages.${system}.default;
+        outtakes = self.packages.${system}.default;
       });
 
       apps = forAll (system: pkgs: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/clip";
+          program = "${self.packages.${system}.default}/bin/outtakes";
         };
       });
 

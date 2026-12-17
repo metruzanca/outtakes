@@ -6,7 +6,7 @@ The Go and GTK4 implementation coupled the desktop to libadwaita/puregotk and sp
 
 ## Decision
 
-Build Clip as one Cargo workspace with two binaries: `clipd` owns the recorder supervisor, tray, hotkeys, library jobs, uploads and D-Bus service; `clip` is an egui/fastframe desktop UI that talks to it over the same JSON-over-D-Bus API. Shared domain logic, config formats, library sidecars, media commands and S3 signing live in `clip-core`. Linux-specific services live in `clip-platform` behind traits so future macOS and Windows implementations can replace them without changing core logic. Closing `clip` exits only the UI; closing with no tray calls `Quit` on the daemon.
+Build Outtakes as one Cargo workspace with two binaries: `outtakesd` owns the recorder supervisor, tray, hotkeys, library jobs, uploads and D-Bus service; `outtakes` is an egui/fastframe desktop UI that talks to it over the same JSON-over-D-Bus API. Shared domain logic, config formats, library sidecars, media commands and S3 signing live in `outtakes-core`. Linux-specific services live in `outtakes-platform` behind traits so future macOS and Windows implementations can replace them without changing core logic. Closing `outtakes` exits only the UI; closing with no tray calls `Quit` on the daemon.
 
 ## Consequences
 

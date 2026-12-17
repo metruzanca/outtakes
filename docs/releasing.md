@@ -4,7 +4,7 @@ Flatpak releases are driven by tags. Pushing a `v*` tag is the only way to publi
 
 ## Steps
 
-1. Bump the version in `crates/clip-core/src/ids.rs`:
+1. Bump the version in `crates/outtakes-core/src/ids.rs`:
 
    ```rust
    pub const VERSION: &str = "0.1.0";
@@ -29,5 +29,5 @@ The `Flatpak` workflow runs the CI checks first. Only when they pass does it che
 
 - The release is gated on the checks, so a red commit fails before anything is built or published.
 - The workflow builds from the tagged commit. The manifest uses the checkout as its source, so no URL or checksum changes between releases.
-- Signing uses the `FLATPAK_GPG_PRIVATE_KEY` and `FLATPAK_GPG_KEY_ID` repository secrets. Update `GPGKey` in `io.github.metruzanca.Clip.flatpakrepo` if you use a new signing key.
+- Signing uses the `FLATPAK_GPG_PRIVATE_KEY` and `FLATPAK_GPG_KEY_ID` repository secrets. Update `GPGKey` in `io.github.metruzanca.Outtakes.flatpakrepo` if you use a new signing key.
 - The Flatpak calls host `gpu-screen-recorder`, `gsr-cli`, `ffmpeg` and `pw-play` via `flatpak-spawn --host`. The host needs those tools installed.

@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/clip-core",
-  "crates/clip-rpc",
-  "crates/clip-platform",
-  "crates/clip-daemon",
-  "crates/clip-player",
-  "crates/clip-ui",
+  "crates/outtakes-core",
+  "crates/outtakes-rpc",
+  "crates/outtakes-platform",
+  "crates/outtakes-daemon",
+  "crates/outtakes-player",
+  "crates/outtakes-ui",
 ]
 
 [workspace.package]

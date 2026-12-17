@@ -12,7 +12,7 @@ cargo fmt --all -- --check
 cargo fmt --manifest-path share-proxy/Cargo.toml -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --manifest-path share-proxy/Cargo.toml --all-targets -- -D warnings
-appstreamcli validate --no-net data/io.github.metruzanca.Clip.metainfo.xml
+appstreamcli validate --no-net data/io.github.metruzanca.Outtakes.metainfo.xml
 adr_numbers=$(ls docs/adr 2>/dev/null | sed -nE "s/^([0-9]{4}[a-z]?)-.*/\1/p")
 dups=$(printf "%s\n" "$adr_numbers" | sort | uniq -d)
 if [ -n "$dups" ]; then
@@ -32,8 +32,8 @@ set -eu
 cd "$(git rev-parse --show-toplevel)"
 target="$PWD/.dev/target"
 mkdir -p "$target"
-nix-shell --run "cargo build -p clip-daemon --target-dir '$target'"
-nix-shell --run "dbus-run-session -- scripts/smoke-rpc.sh '$target/debug/clipd' '$PWD/.dev/smoke-rpc.log'"
+nix-shell --run "cargo build -p outtakes-daemon --target-dir '$target'"
+nix-shell --run "dbus-run-session -- scripts/smoke-rpc.sh '$target/debug/outtakesd' '$PWD/.dev/smoke-rpc.log'"
 '''
 
 [tasks.fmt]
@@ -54,14 +54,14 @@ nix-shell --run 'cargo test --workspace && cargo test --manifest-path share-prox
 '''
 
 [tasks.build]
-description = "Build clip and clipd release binaries"
+description = "Build outtakes and outtakesd release binaries"
 run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 target="$PWD/.dev/target"
 nix-shell --run "cargo build --workspace --release --target-dir '$target'"
-cp "$target/release/clip" "$PWD/clip"
-cp "$target/release/clipd" "$PWD/clipd"
+cp "$target/release/outtakes" "$PWD/outtakes"
+cp "$target/release/outtakesd" "$PWD/outtakesd"
 '''
 
 [tasks.dev]
@@ -75,8 +75,8 @@ mkdir -p "$bin" "$target"
 nix-shell --run "cargo build --workspace --target-dir '$target'"
 
 dev_daemon_pids() {
-  for pid in $(pgrep -x clipd 2>/dev/null || true); do
-    [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null)" = "$bin/clipd" ] && echo "$pid"
+  for pid in $(pgrep -x outtakesd 2>/dev/null || true); do
+    [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null)" = "$bin/outtakesd" ] && echo "$pid"
   done
 }
 for pid in $(dev_daemon_pids); do
@@ -87,35 +87,35 @@ for _ in $(seq 1 80); do
   sleep 0.1
 done
 if [ -n "$(dev_daemon_pids)" ]; then
-  echo "mise dev: existing dev clipd did not stop" >&2
+  echo "mise dev: existing dev outtakesd did not stop" >&2
   exit 1
 fi
-cp "$target/debug/clip" "$bin/clip"
-cp "$target/debug/clipd" "$bin/clipd"
+cp "$target/debug/outtakes" "$bin/outtakes"
+cp "$target/debug/outtakesd" "$bin/outtakesd"
 
 if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-    --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
-  echo "mise dev: another Clip daemon is running; quit it to use the dev build" >&2
+    --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Outtakes.Daemon 2>/dev/null | grep -q true; then
+  echo "mise dev: another Outtakes daemon is running; quit it to use the dev build" >&2
   exit 1
 fi
 
-log="$PWD/.dev/clipd.log"
+log="$PWD/.dev/outtakesd.log"
 if [ -n "${IN_NIX_SHELL:-}" ]; then
-  setsid "$bin/clipd" >"$log" 2>&1 &
+  setsid "$bin/outtakesd" >"$log" 2>&1 &
 else
-  setsid nix-shell --run "exec '$bin/clipd'" >"$log" 2>&1 &
+  setsid nix-shell --run "exec '$bin/outtakesd'" >"$log" 2>&1 &
 fi
 ready=
 for _ in $(seq 1 150); do
   if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-      --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Clip.Daemon 2>/dev/null | grep -q true; then
+      --method org.freedesktop.DBus.NameHasOwner io.github.metruzanca.Outtakes.Daemon 2>/dev/null | grep -q true; then
     ready=1
     break
   fi
   sleep 0.1
 done
 if [ -z "$ready" ]; then
-  echo "mise dev: clipd did not become ready:" >&2
+  echo "mise dev: outtakesd did not become ready:" >&2
   cat "$log" >&2
   exit 1
 fi
@@ -125,9 +125,9 @@ for arg in "$@"; do
   quoted_args="$quoted_args $(printf '%q' "$arg")"
 done
 if [ -n "${IN_NIX_SHELL:-}" ]; then
-  eval "exec '$bin/clip'$quoted_args"
+  eval "exec '$bin/outtakes'$quoted_args"
 fi
-exec nix-shell --run "exec '$bin/clip'$quoted_args"
+exec nix-shell --run "exec '$bin/outtakes'$quoted_args"
 '''
 
 [tasks.dev-stop]
@@ -136,8 +136,8 @@ run = '''
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 bin="$PWD/.dev/bin"
-for pid in $(pgrep -x clipd 2>/dev/null || true); do
-  if [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null)" = "$bin/clipd" ]; then
+for pid in $(pgrep -x outtakesd 2>/dev/null || true); do
+  if [ "$(readlink -f "/proc/$pid/exe" 2>/dev/null)" = "$bin/outtakesd" ]; then
     kill "$pid" 2>/dev/null || true
   fi
 done
@@ -156,6 +156,6 @@ nix shell nixpkgs#flatpak-builder nixpkgs#appstream -c flatpak-builder \
   --default-branch="${branch}" \
   --state-dir="${PWD}/.flatpak-builder" \
   "${PWD}/.flatpak-builder/build" \
-  flatpak/io.github.metruzanca.Clip.yml
-echo "Installed on branch ${branch}. Restart: flatpak kill io.github.metruzanca.Clip"
+  flatpak/io.github.metruzanca.Outtakes.yml
+echo "Installed on branch ${branch}. Restart: flatpak kill io.github.metruzanca.Outtakes"
 '''

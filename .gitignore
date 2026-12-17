@@ -4,6 +4,6 @@
 /target/
 /share-proxy/target/
 /result
-/clip
-/clipd
+/outtakes
+/outtakesd
 *~

@@ -1,0 +1,23 @@
+[package]
+name = "outtakes-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "outtakesd"
+path = "src/bin/outtakesd.rs"
+
+[dependencies]
+chrono.workspace = true
+outtakes-core = { path = "../outtakes-core" }
+outtakes-platform = { path = "../outtakes-platform" }
+outtakes-rpc = { path = "../outtakes-rpc" }
+serde_json.workspace = true
+tokio.workspace = true
+zbus.workspace = true
+futures-util.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix.workspace = true

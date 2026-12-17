@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Start the tray daemon on a private session bus and exercise its D-Bus API.
-# Usage: smoke-rpc.sh <clipd> <logfile>
+# Usage: smoke-rpc.sh <outtakesd> <logfile>
 set -euo pipefail
 
-daemon=${1:?usage: smoke-rpc.sh <clipd> <logfile>}
-log=${2:?usage: smoke-rpc.sh <clipd> <logfile>}
+daemon=${1:?usage: smoke-rpc.sh <outtakesd> <logfile>}
+log=${2:?usage: smoke-rpc.sh <outtakesd> <logfile>}
 
 tmp=$(mktemp -d)
 export HOME="$tmp/home"
@@ -60,9 +60,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-dest=io.github.metruzanca.Clip.Daemon
-path=/io/github/metruzanca/Clip/Daemon
-iface=io.github.metruzanca.Clip.Daemon
+dest=io.github.metruzanca.Outtakes.Daemon
+path=/io/github/metruzanca/Outtakes/Daemon
+iface=io.github.metruzanca.Outtakes.Daemon
 
 call() {
 	gdbus call --session --dest "$dest" --object-path "$path" --method "$iface.$1" "${@:2}"

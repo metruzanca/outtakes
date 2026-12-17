@@ -1,0 +1,72 @@
+# Outtakes as a Flatpak built in Rust with egui and GStreamer.
+# The sandbox bundles outtakes and outtakesd, and calls host gpu-screen-recorder,
+# gsr-cli, ffmpeg, ffprobe and pw-play through flatpak-spawn.
+id: io.github.metruzanca.Outtakes
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: outtakes
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # Evdev hotkeys, GPU rendering and the PipeWire portal need device access.
+  - --device=all
+  # Clips, config and host tool paths live under the home directory.
+  - --filesystem=home
+  # Host gpu-screen-recorder, gsr-cli, ffmpeg and pw-play.
+  - --talk-name=org.freedesktop.Flatpak
+  # Tray icon through the StatusNotifierItem watcher.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # UI talks to the daemon on the session bus.
+  - --own-name=io.github.metruzanca.Outtakes.Daemon
+  - --talk-name=io.github.metruzanca.Outtakes.Daemon
+  - --env=MALLOC_ARENA_MAX=2
+
+modules:
+  - name: outtakes
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/outtakes/cargo
+    build-commands:
+      - tar -xf rust-1.98.1-*.tar.xz
+      - ./rust-1.98.1-*/install.sh --prefix=/run/build/outtakes/rust --disable-ldconfig --without=rust-docs
+      - PATH="/run/build/outtakes/rust/bin:$PATH" cargo build --release --locked --workspace
+      - install -Dm755 target/release/outtakes /app/bin/outtakes
+      - install -Dm755 target/release/outtakesd /app/bin/outtakesd
+      - install -Dm644 data/io.github.metruzanca.Outtakes.desktop /app/share/applications/io.github.metruzanca.Outtakes.desktop
+      - install -Dm644 data/io.github.metruzanca.Outtakes.metainfo.xml /app/share/metainfo/io.github.metruzanca.Outtakes.metainfo.xml
+      - install -Dm644 data/icons/io.github.metruzanca.Outtakes.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Outtakes.svg
+      - install -Dm644 data/icons/io.github.metruzanca.Outtakes-recording.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Outtakes-recording.svg
+      - install -Dm644 data/icons/io.github.metruzanca.Outtakes-symbolic.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Outtakes-symbolic.svg
+      - install -Dm644 data/icons/io.github.metruzanca.Outtakes-white.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Outtakes-white.svg
+    sources:
+      - type: file
+        url: https://static.rust-lang.org/dist/rust-1.98.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 5326b36c53de11d148c8f8dab6553a3d1006c2cfd32123683073fad3c302605b
+        only-arches:
+          - x86_64
+      - type: file
+        url: https://static.rust-lang.org/dist/rust-1.98.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 0b514a8cc1cbcd939bff0f151661fe58b6ea5c7a7f645a5098c69e32e8c1e0a2
+        only-arches:
+          - aarch64
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .direnv
+          - .dev
+          - .flatpak-builder
+          - reference
+          - result
+          - target
+          - outtakes
+          - outtakesd
+          - flatpak

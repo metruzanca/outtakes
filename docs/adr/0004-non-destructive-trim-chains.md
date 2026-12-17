@@ -2,7 +2,7 @@
 
 ## Context
 
-Trimming game clips is common and quality matters. Vice trims in place with a lossless keyframe cut, which can miss exact boundaries and destroys the original. Clip wants exact cuts and no accidental loss, while keeping the library clean.
+Trimming game clips is common and quality matters. Vice trims in place with a lossless keyframe cut, which can miss exact boundaries and destroys the original. Outtakes wants exact cuts and no accidental loss, while keeping the library clean.
 
 ## Decision
 

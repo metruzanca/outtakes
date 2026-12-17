@@ -1,0 +1,28 @@
+[package]
+name = "outtakes-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "outtakes"
+path = "src/main.rs"
+
+[dependencies]
+outtakes-core = { path = "../outtakes-core" }
+outtakes-player = { path = "../outtakes-player" }
+outtakes-rpc = { path = "../outtakes-rpc" }
+eframe.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+fastframe-fonts.workspace = true
+fastframe-graphics.workspace = true
+fastframe-icons.workspace = true
+fastframe-instance.workspace = true
+fastframe-text.workspace = true
+fastframe-theme.workspace = true
+fastframe-ui.workspace = true
+image.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

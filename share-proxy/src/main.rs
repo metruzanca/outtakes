@@ -111,7 +111,7 @@ impl Proxy {
     fn new(config: Config) -> Result<Self, String> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
-            .user_agent("clip-share-proxy/0.1")
+            .user_agent("outtakes-share-proxy/0.1")
             .build()
             .map_err(|err| format!("build HTTP client: {err}"))?;
         Ok(Self { config, client })
@@ -287,7 +287,7 @@ async fn content(
     let location = match presign_at(cfg, method_name, &key, now) {
         Ok(location) => location,
         Err(err) => {
-            eprintln!("clip-share-proxy: presign {key:?}: {err}");
+            eprintln!("outtakes-share-proxy: presign {key:?}: {err}");
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "could not sign URL");
         }
     };
@@ -305,7 +305,7 @@ async fn content(
     let upstream = match upstream_request.send().await {
         Ok(response) => response,
         Err(err) => {
-            eprintln!("clip-share-proxy: fetch {key:?}: {err}");
+            eprintln!("outtakes-share-proxy: fetch {key:?}: {err}");
             return error_response(StatusCode::BAD_GATEWAY, "could not reach object storage");
         }
     };
@@ -317,7 +317,7 @@ async fn content(
         && status != reqwest::StatusCode::PARTIAL_CONTENT
         && status != reqwest::StatusCode::RANGE_NOT_SATISFIABLE
     {
-        eprintln!("clip-share-proxy: upstream {key:?}: {status}");
+        eprintln!("outtakes-share-proxy: upstream {key:?}: {status}");
         return error_response(StatusCode::BAD_GATEWAY, "object storage request failed");
     }
     let upstream_headers = upstream.headers();
@@ -389,31 +389,31 @@ async fn main() {
     let cfg = match Config::from_env() {
         Ok(cfg) => cfg,
         Err(err) => {
-            eprintln!("clip-share-proxy: {err}");
+            eprintln!("outtakes-share-proxy: {err}");
             std::process::exit(1);
         }
     };
     let proxy = match Proxy::new(cfg) {
         Ok(proxy) => Arc::new(proxy),
         Err(err) => {
-            eprintln!("clip-share-proxy: {err}");
+            eprintln!("outtakes-share-proxy: {err}");
             std::process::exit(1);
         }
     };
     let addr = SocketAddr::from(([0, 0, 0, 0], proxy.config.port));
     eprintln!(
-        "clip-share-proxy: listening on {addr} for bucket {:?} at {:?} (path_style={})",
+        "outtakes-share-proxy: listening on {addr} for bucket {:?} at {:?} (path_style={})",
         proxy.config.bucket, proxy.config.endpoint, proxy.config.path_style
     );
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => listener,
         Err(err) => {
-            eprintln!("clip-share-proxy: bind {addr}: {err}");
+            eprintln!("outtakes-share-proxy: bind {addr}: {err}");
             std::process::exit(1);
         }
     };
     if let Err(err) = serve(listener, app(proxy)).await {
-        eprintln!("clip-share-proxy: serve: {err}");
+        eprintln!("outtakes-share-proxy: serve: {err}");
         std::process::exit(1);
     }
 }

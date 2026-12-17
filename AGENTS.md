@@ -4,7 +4,7 @@
 - Tests are hermetic and need no display or capture device.
 - D-Bus smoke test: `mise run smoke-rpc` starts the daemon on a private bus with a fake recorder and exercises the RPC surface.
 - Vocabulary: `GLOSSARY.md` defines clip entry, active version, original, mix track, source track, game track, exclusion list, game list, share preset, share copy, share record.
-- Layout: Cargo workspace with `crates/clip-core` (shared domain logic), `crates/clip-platform` (OS services), `crates/clip-player` (video backend), `crates/clip-rpc` (D-Bus DTOs/client), `crates/clip-daemon` (`clipd`) and `crates/clip-ui` (`clip`).
-- Keep daemon code free of egui/winit/GStreamer. The UI calls the daemon only through the D-Bus API in `crates/clip-rpc`.
+- Layout: Cargo workspace with `crates/outtakes-core` (shared domain logic), `crates/outtakes-platform` (OS services), `crates/outtakes-player` (video backend), `crates/outtakes-rpc` (D-Bus DTOs/client), `crates/outtakes-daemon` (`outtakesd`) and `crates/outtakes-ui` (`outtakes`).
+- Keep daemon code free of egui/winit/GStreamer. The UI calls the daemon only through the D-Bus API in `crates/outtakes-rpc`.
 - Design decisions for non-obvious choices get an ADR in `docs/adr/`. Filenames are `NNNN-slug.md`; numbering must be unique.
 - Release process: `docs/releasing.md`. Pushing a `v*` tag triggers CI, Flatpak bundle build and repository publishing.

@@ -1,0 +1,19 @@
+[package]
+name = "outtakes-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+outtakes-core = { path = "../outtakes-core" }
+outtakes-rpc = { path = "../outtakes-rpc" }
+fastframe-autostart.workspace = true
+fastframe-tray.workspace = true
+image.workspace = true
+log.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix.workspace = true

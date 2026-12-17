@@ -1,7 +1,7 @@
-# clip-share-proxy
+# outtakes-share-proxy
 
 Small Railway service that sits in front of a private S3-compatible bucket and
-streams shared Clip objects through a fresh presigned bucket request.
+streams shared Outtakes objects through a fresh presigned bucket request.
 
 Requests to `GET /{key}` (and `HEAD`) validate the key, sign a bucket request,
 and stream the response back with its `Content-Type`, `Content-Length`, Range
@@ -36,7 +36,7 @@ kept because Discord embeds and direct browser playback need proper
    - `SECRET_ACCESS_KEY=${{Bucket.READ_ONLY_SECRET_ACCESS_KEY}}`
    - `BUCKET`, `ENDPOINT`, `REGION` from the bucket.
 3. Expose a Railway domain for the service.
-4. In Clip Settings, set the S3 **Public base URL** to that domain and disable
+4. In Outtakes Settings, set the S3 **Public base URL** to that domain and disable
    **Path-style URLs** for newer Railway buckets.
-5. Leave `ALLOWED_PREFIX` unset unless Clip is configured with a known path
+5. Leave `ALLOWED_PREFIX` unset unless Outtakes is configured with a known path
    prefix; otherwise links without that prefix return `400`.
