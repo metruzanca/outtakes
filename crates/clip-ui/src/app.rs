@@ -525,6 +525,10 @@ impl ClipApp {
         }
         let error = player.error();
         let mut playing = player.is_playing();
+        if playing && !ctx.input(|input| input.focused) {
+            let _ = player.pause();
+            playing = false;
+        }
         let eos = player.eos();
         let mut looped = false;
         if playing && self.trim_duration >= MIN_TRIM_SECONDS && self.trim_end > self.trim_start {
