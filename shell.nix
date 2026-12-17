@@ -13,6 +13,12 @@ let
     pkgs.gst_all_1.gstreamer
     pkgs.gst_all_1.gst-plugins-base
     pkgs.pipewire
+    pkgs.libGL
+    pkgs.libX11
+    pkgs.libXcursor
+    pkgs.libXrandr
+    pkgs.libXi
+    pkgs.libxkbcommon
     pkgs.wayland
     pkgs.vulkan-loader
   ];

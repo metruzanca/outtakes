@@ -32,7 +32,23 @@ esac
 trap 'exit 0' TERM INT
 while true; do sleep 1; done
 EOF
-chmod +x "$tmp/fakebin/gpu-screen-recorder"
+cat >"$tmp/fakebin/gsr-cli" <<'EOF'
+#!/bin/sh
+# Arguments: -ipc <sock> save-replay <seconds>
+sock="$2"
+dir=$(dirname "$sock")
+out="$dir/saved.mp4"
+if command -v ffmpeg >/dev/null 2>&1; then
+  ffmpeg -hide_banner -loglevel error -y \
+    -f lavfi -i "color=c=blue:s=160x90:d=2" \
+    -f lavfi -i "sine=frequency=440:duration=2" \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest "$out"
+  printf '%s\n' "$out"
+else
+  exit 1
+fi
+EOF
+chmod +x "$tmp/fakebin/"*
 export PATH="$tmp/fakebin:$PATH"
 
 "$daemon" >"$log" 2>&1 &
@@ -90,6 +106,57 @@ settings=$(call GetSettings)
 expect "$settings" '"clip_seconds":30'
 expect "$settings" '"key":"F9"'
 expect "$settings" '"name":"default_input"'
+
+# Wait for the fake recorder to start before asking for a save.
+for _ in $(seq 1 50); do
+	if call Status | grep -q '"healthy":true'; then
+		break
+	fi
+	sleep 0.1
+done
+
+call SaveClip >/dev/null
+clips='[]'
+for _ in $(seq 1 80); do
+	clips=$(call ListClips)
+	if ! printf '%s' "$clips" | grep -q '^@a{} \[\]'; then
+		if printf '%s' "$clips" | grep -q '"id"'; then
+			break
+		fi
+	fi
+	sleep 0.25
+done
+expect "$clips" '"active_file"'
+expect "$clips" '"Mix"'
+id=$(printf '%s\n' "$clips" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -1)
+if [ -z "$id" ]; then
+	echo "could not read clip id from: $clips" >&2
+	cat "$log" >&2
+	exit 1
+fi
+
+updated=$(call UpdateClip "$id" "Smoke Title" "Smoke Game" "test, smoke")
+expect "$updated" '"title":"Smoke Title"'
+expect "$updated" '"game":"Smoke Game"'
+
+trimmed=$(call TrimClip "$id" 0.2 1.2)
+expect "$trimmed" '_v2.mp4'
+trimmed_id=$(printf '%s\n' "$trimmed" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -1)
+if [ "$trimmed_id" != "$id" ]; then
+	echo "trim returned unexpected id: $trimmed" >&2
+	exit 1
+fi
+
+restored=$(call RestoreClipVersion "$id" "$id.mp4")
+expect "$restored" "\"active_file\":\"$id.mp4\""
+
+call SetSettings "$(call GetSettings | python3 -c 'import json,sys; raw=sys.stdin.read(); raw=raw[raw.index("{") : raw.rindex("}")+1]; raw=raw.replace("\\\"", "\""); d=json.loads(raw); cfg=d["config"]; cfg["recording"]["fps"]=30; print(json.dumps({"config":cfg}))')"
+settings=$(call GetSettings)
+expect "$settings" '"fps":30'
+
+call DeleteClip "$id" >/dev/null
+clips=$(call ListClips)
+expect "$clips" '\[\]'
 
 call Quit >/dev/null
 for _ in $(seq 1 50); do
