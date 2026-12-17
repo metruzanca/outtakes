@@ -39,8 +39,8 @@ fn escape_key_path(key: &str) -> String {
         .join("/")
 }
 
-/// Uploads share copies to an S3-compatible endpoint using path-style URLs
-/// and static SigV4 credentials.
+/// Uploads share copies to an S3-compatible endpoint using path-style or
+/// virtual-hosted-style URLs and static SigV4 credentials.
 #[derive(Clone, Debug)]
 pub struct S3Uploader {
     pub endpoint: String,
@@ -48,6 +48,7 @@ pub struct S3Uploader {
     pub bucket: String,
     pub prefix: String,
     pub public_base_url: String,
+    pub path_style: bool,
     pub access_key: String,
     pub secret_key: String,
     pub client: reqwest::Client,
@@ -67,6 +68,7 @@ impl S3Uploader {
             bucket: cfg.bucket.clone(),
             prefix: cfg.prefix.trim_matches('/').to_string(),
             public_base_url: cfg.public_base_url.trim_end_matches('/').to_string(),
+            path_style: cfg.path_style,
             access_key: secrets.s3_access_key.clone(),
             secret_key: secrets.s3_secret_key.clone(),
             client: reqwest::Client::builder()
@@ -144,6 +146,31 @@ impl S3Uploader {
         self.put_bytes(&data, key, "video/mp4").await
     }
 
+    fn object_url(&self, key: &str) -> Result<url::Url, String> {
+        let mut endpoint = url::Url::parse(&self.endpoint)
+            .map_err(|_| format!("invalid S3 endpoint {:?}", self.endpoint))?;
+        let base_path = endpoint.path().trim_end_matches('/').to_string();
+        if self.path_style {
+            let object_path = format!("{base_path}/{}/{}", self.bucket, key);
+            endpoint.set_path(&object_path);
+        } else {
+            let host = endpoint
+                .host_str()
+                .ok_or_else(|| format!("invalid S3 endpoint {:?}", self.endpoint))?
+                .to_string();
+            let prefix = format!("{}.", self.bucket);
+            if !host.starts_with(&prefix) {
+                let virtual_host = format!("{prefix}{host}");
+                endpoint
+                    .set_host(Some(&virtual_host))
+                    .map_err(|_| format!("invalid S3 bucket host {virtual_host:?}"))?;
+            }
+            endpoint.set_path(&format!("{base_path}/{key}"));
+        }
+        endpoint.set_query(None);
+        Ok(endpoint)
+    }
+
     pub async fn put_bytes(
         &self,
         data: &[u8],
@@ -151,12 +178,7 @@ impl S3Uploader {
         content_type: &str,
     ) -> Result<String, String> {
         self.validate()?;
-        let mut endpoint = url::Url::parse(&self.endpoint)
-            .map_err(|_| format!("invalid S3 endpoint {:?}", self.endpoint))?;
-        let base_path = endpoint.path().trim_end_matches('/').to_string();
-        let object_path = format!("{base_path}/{}/{}", self.bucket, key);
-        endpoint.set_path(&object_path);
-        endpoint.set_query(None);
+        let endpoint = self.object_url(key)?;
 
         let now = self.now_epoch_secs.unwrap_or_else(|| {
             SystemTime::now()
@@ -245,6 +267,7 @@ mod tests {
             bucket: "clips".to_string(),
             prefix: "clips".to_string(),
             public_base_url: "https://media.example.com/".to_string(),
+            path_style: true,
         };
         let secrets = Secrets {
             s3_access_key: "a".to_string(),
@@ -263,6 +286,26 @@ mod tests {
         assert_eq!(
             uploader.public_url("clips/a b/c.mp4"),
             "https://media.example.com/clips/a%20b/c.mp4"
+        );
+        assert_eq!(
+            uploader.object_url("clips/a.mp4").unwrap().as_str(),
+            "https://s3.example.com/clips/clips/a.mp4"
+        );
+
+        let mut virtual_cfg = cfg.clone();
+        virtual_cfg.endpoint = "https://t3.storageapi.dev".to_string();
+        virtual_cfg.bucket = "my-bucket-hash".to_string();
+        virtual_cfg.path_style = false;
+        let virtual_uploader = S3Uploader::new(&virtual_cfg, &secrets).unwrap();
+        assert_eq!(
+            virtual_uploader.object_url("clips/a.mp4").unwrap().as_str(),
+            "https://my-bucket-hash.t3.storageapi.dev/clips/a.mp4"
+        );
+        virtual_cfg.endpoint = "https://my-bucket-hash.t3.storageapi.dev".to_string();
+        let already_virtual = S3Uploader::new(&virtual_cfg, &secrets).unwrap();
+        assert_eq!(
+            already_virtual.object_url("clips/a.mp4").unwrap().as_str(),
+            "https://my-bucket-hash.t3.storageapi.dev/clips/a.mp4"
         );
     }
 }

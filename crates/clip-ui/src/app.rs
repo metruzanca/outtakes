@@ -96,6 +96,7 @@ pub struct ClipApp {
     s3_bucket: String,
     s3_prefix: String,
     s3_public: String,
+    s3_path_style: bool,
     s3_access: String,
     s3_secret: String,
     audio_devices: Vec<AudioDevice>,
@@ -179,6 +180,7 @@ impl ClipApp {
             s3_bucket: String::new(),
             s3_prefix: String::new(),
             s3_public: String::new(),
+            s3_path_style: true,
             s3_access: String::new(),
             s3_secret: String::new(),
             audio_devices: Vec::new(),
@@ -596,6 +598,7 @@ impl ClipApp {
         self.s3_bucket = cfg.share.s3.bucket.clone();
         self.s3_prefix = cfg.share.s3.prefix.clone();
         self.s3_public = cfg.share.s3.public_base_url.clone();
+        self.s3_path_style = cfg.share.s3.path_style;
         self.s3_access = view.s3_access_key.clone();
         self.s3_secret = view.s3_secret_key.clone();
         self.audio_devices = view.audio_devices.clone();
@@ -706,6 +709,7 @@ impl ClipApp {
         cfg.share.s3.bucket = self.s3_bucket.trim().to_string();
         cfg.share.s3.prefix = self.s3_prefix.trim().to_string();
         cfg.share.s3.public_base_url = self.s3_public.trim().to_string();
+        cfg.share.s3.path_style = self.s3_path_style;
         self.settings_saving = true;
         self.settings_message = "Saving settings...".to_string();
         self.settings_error.clear();
@@ -1490,6 +1494,12 @@ impl ClipApp {
                                 .weak(),
                         );
                         text_field(ui, "Endpoint URL", &mut self.s3_endpoint);
+                        ui.add(Toggle::new(&mut self.s3_path_style, "Path-style URLs"));
+                        ui.label(
+                            RichText::new("Turn off for buckets that use virtual-hosted-style URLs, such as newer Railway buckets.")
+                                .small()
+                                .weak(),
+                        );
                         text_field(ui, "Region", &mut self.s3_region);
                         text_field(ui, "Bucket", &mut self.s3_bucket);
                         text_field(ui, "Path prefix", &mut self.s3_prefix);

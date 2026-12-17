@@ -2,6 +2,7 @@
 /.dev/
 /.flatpak-builder/
 /target/
+/share-proxy/target/
 /result
 /clip
 /clipd

@@ -182,6 +182,8 @@ pub struct S3Config {
     pub prefix: String,
     #[serde(default)]
     pub public_base_url: String,
+    #[serde(default = "default_true")]
+    pub path_style: bool,
 }
 
 impl Default for S3Config {
@@ -192,6 +194,7 @@ impl Default for S3Config {
             bucket: String::new(),
             prefix: String::new(),
             public_base_url: String::new(),
+            path_style: true,
         }
     }
 }

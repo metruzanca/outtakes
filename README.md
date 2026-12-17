@@ -95,12 +95,13 @@ Clips live in `~/Videos/Clip` by default (editable in Settings). Each clip entry
 Configure in Settings:
 
 - Endpoint URL (for example `https://s3.example.com` or an R2 endpoint)
+- Path-style URLs (on by default; turn off for buckets that use virtual-hosted-style URLs, such as newer Railway Storage Buckets)
 - Region (default `us-east-1`)
 - Bucket and path prefix
 - Public base URL, for example `https://media.example.com`
 - Access key and secret key (stored in `~/.config/clip/secrets.json`, mode `0600`)
 
-Share uses path-style S3 requests signed with AWS Signature Version 4. The object key is `<prefix>/<clip-id>/<version>-<preset>.mp4`. The resulting link is `<public base URL>/<object key>`, so the bucket or object must be publicly readable at that base URL.
+Share uses S3 requests signed with AWS Signature Version 4, in path-style or virtual-hosted-style form. The object key is `<prefix>/<clip-id>/<version>-<preset>.mp4`. The resulting link is `<public base URL>/<object key>`, so the bucket or object must be publicly readable at that base URL. For a private bucket, point the public base URL at a signing redirect service such as `share-proxy/` (see its README).
 
 ## Paths
 
