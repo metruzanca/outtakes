@@ -9,10 +9,10 @@ use outtakes_core::{
     ClipMeta, ClipView, Config, DAEMON_BUS_NAME, Host, MediaInfo, S3Uploader, Secrets, ShareRecord,
     VERSION, VersionInfo, active_path, add_version, cache_dir, clip_view_for,
     current_source_signature, delete_clip_chain, detect_single_game, ensure_thumbnail,
-    finalize_clip, list_clip_views, load_clip, load_config, load_secrets, new_clip_stem,
-    next_version_file, probe_media, restore_version, save_config, save_secrets, share_copy_path,
-    thumb_path, track_names, trim_exact, update_meta, valid_share_preset, verify_tools,
-    wait_for_finalized_file, write_meta,
+    finalize_clip, list_clip_views, load_clip, load_config, load_secrets, migrate_legacy_cache,
+    new_clip_stem, next_version_file, probe_media, restore_version, save_config, save_secrets,
+    share_copy_path, thumb_path, track_names, trim_exact, update_meta, valid_share_preset,
+    verify_tools, wait_for_finalized_file, write_meta,
 };
 use outtakes_platform::audio::{list_app_streams, list_audio_devices};
 use outtakes_platform::autostart::set_autostart;
@@ -80,6 +80,9 @@ impl Daemon {
             if let Err(err) = std::fs::create_dir_all(&dir) {
                 return Err(format!("create {}: {err}", dir.display()));
             }
+        }
+        if let Err(err) = migrate_legacy_cache(&cache) {
+            logf(format!("cache migration: {err}"));
         }
         let (rec_restart_tx, _) = watch::channel(0u64);
         let (shutdown_tx, _) = watch::channel(false);

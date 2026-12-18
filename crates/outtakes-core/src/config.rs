@@ -377,6 +377,39 @@ pub fn cache_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join(".cache").join("outtakes"))
 }
 
+fn legacy_cache_dir() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("clip"));
+    }
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache").join("clip"))
+}
+
+fn copy_missing_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let dest = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_missing_tree(&entry.path(), &dest)?;
+        } else if file_type.is_file() && !dest.exists() {
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies cached files missing from the new cache directory out of the legacy clip cache.
+pub fn migrate_legacy_cache(target: &Path) -> std::io::Result<()> {
+    let Some(legacy) = legacy_cache_dir() else {
+        return Ok(());
+    };
+    if legacy == target || !legacy.is_dir() {
+        return Ok(());
+    }
+    copy_missing_tree(&legacy, target)
+}
+
 pub fn default_clips_dir() -> PathBuf {
     match std::env::var_os("HOME") {
         Some(home) if !home.is_empty() => PathBuf::from(home).join("Videos").join("Outtakes"),
@@ -484,4 +517,28 @@ pub fn save_secrets(secrets: &Secrets) -> Result<(), String> {
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_missing_tree_preserves_existing_files() {
+        let root = std::env::temp_dir().join(format!("outtakes-cache-test-{}", std::process::id()));
+        let old = root.join("old");
+        let new = root.join("new");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(old.join("thumbs")).unwrap();
+        std::fs::write(old.join("thumbs/a.jpg"), b"old-a").unwrap();
+        std::fs::write(old.join("thumbs/b.jpg"), b"old-b").unwrap();
+        std::fs::create_dir_all(new.join("thumbs")).unwrap();
+        std::fs::write(new.join("thumbs/a.jpg"), b"new-a").unwrap();
+
+        copy_missing_tree(&old, &new).unwrap();
+
+        assert_eq!(std::fs::read(new.join("thumbs/a.jpg")).unwrap(), b"new-a");
+        assert_eq!(std::fs::read(new.join("thumbs/b.jpg")).unwrap(), b"old-b");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
