@@ -8,5 +8,11 @@ fastframe_icons::icons! {
         Edit => lucide "pencil",
         Check => lucide "check",
         Cancel => lucide "x",
+        ChevronLeft => lucide "chevron-left",
+        ChevronRight => lucide "chevron-right",
+        Trim => "scissors",
+        Folder => "folder",
+        Share => "link",
+        Delete => lucide "trash-2",
     }
 }

@@ -18,10 +18,33 @@ use crate::icons::Icons;
 use crate::timeline::{TimelineState, show as timeline_show};
 use crate::worker::{ClientCommand, UiEvent, Worker, spawn_worker};
 
+const VIEWER_HEADER_H: f32 = 48.0;
+const VIEWER_TRANSPORT_H: f32 = 44.0;
+const VIEWER_FOOTER_H: f32 = 36.0;
+const VIEWER_GAP: f32 = 8.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Clips,
     Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewerTool {
+    None,
+    Trim,
+    Details,
+    Share,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardAction {
+    Open,
+    Trim,
+    Share,
+    Details,
+    Reveal,
+    Delete,
 }
 
 pub struct OuttakesApp {
@@ -35,6 +58,8 @@ pub struct OuttakesApp {
     tray_up: bool,
     clips: Vec<ClipView>,
     selected_id: String,
+    viewer_open: bool,
+    viewer_tool: ViewerTool,
     loaded_key: String,
     search: String,
     last_clip_id: String,
@@ -126,6 +151,8 @@ impl OuttakesApp {
             tray_up: true,
             clips: Vec::new(),
             selected_id: String::new(),
+            viewer_open: false,
+            viewer_tool: ViewerTool::None,
             loaded_key: String::new(),
             search: String::new(),
             last_clip_id: String::new(),
@@ -266,7 +293,9 @@ impl OuttakesApp {
                                 _ => {
                                     self.set_message(format!("{label} complete"));
                                     self.selected_id = id;
-                                    self.load_detail(ctx, view);
+                                    if self.viewer_open {
+                                        self.load_detail(ctx, view);
+                                    }
                                 }
                             }
                         }
@@ -280,8 +309,7 @@ impl OuttakesApp {
                         } else if label == "Share" {
                             self.set_message("Sharing clip...");
                         } else if label == "Delete" {
-                            self.selected_id.clear();
-                            self.clear_detail();
+                            self.close_viewer();
                             self.set_message("Clip deleted");
                         } else if label == "Open folder" {
                             self.set_message("Opened clip folder");
@@ -323,49 +351,101 @@ impl OuttakesApp {
     }
 
     fn apply_clips(&mut self, ctx: &egui::Context, views: Vec<ClipView>) {
-        let last_id_changed = self
-            .status
-            .as_ref()
-            .map(|s| !s.last_clip_id.is_empty() && s.last_clip_id != self.last_clip_id)
-            .unwrap_or(false);
-        if last_id_changed {
-            if let Some(st) = &self.status {
-                self.selected_id = st.last_clip_id.clone();
-            }
-        }
         if let Some(st) = &self.status {
             self.last_clip_id = st.last_clip_id.clone();
         }
-        let previous_loaded_key = self.loaded_key.clone();
-        let previous_selected = self.selected_id.clone();
         self.clips = views;
         if self.clips.is_empty() {
-            if !self.selected_id.is_empty() || !self.loaded_key.is_empty() {
-                self.clear_detail();
+            if self.viewer_open || !self.selected_id.is_empty() || !self.loaded_key.is_empty() {
+                self.close_viewer();
             }
             return;
         }
-        let found = self
+        if !self.viewer_open {
+            if !self.selected_id.is_empty()
+                && !self.clips.iter().any(|c| c.meta.id == self.selected_id)
+            {
+                self.selected_id.clear();
+            }
+            return;
+        }
+        let Some(view) = self
             .clips
             .iter()
             .find(|c| c.meta.id == self.selected_id)
-            .cloned();
-        let found = match found {
-            Some(v) => Some(v),
-            None => {
-                let first = self.clips.first().cloned();
-                if let Some(v) = &first {
-                    self.selected_id = v.meta.id.clone();
-                }
-                first
-            }
-        };
-        let Some(view) = found else {
+            .cloned()
+        else {
+            self.close_viewer();
             return;
         };
         let key = format!("{}|{}", view.meta.id, view.meta.active_file);
-        if key != previous_loaded_key || self.selected_id != previous_selected {
+        if key != self.loaded_key {
             self.load_detail(ctx, view);
+        }
+    }
+
+    fn filtered_clip_ids(&self) -> Vec<String> {
+        let filter = self.search.trim().to_lowercase();
+        self.clips
+            .iter()
+            .filter(|view| clip_matches_filter(view, &filter))
+            .map(|view| view.meta.id.clone())
+            .collect()
+    }
+
+    fn open_viewer(&mut self, ctx: &egui::Context, id: &str, tool: ViewerTool) {
+        let Some(view) = self.clips.iter().find(|c| c.meta.id == id).cloned() else {
+            return;
+        };
+        ctx.memory_mut(|memory| memory.stop_text_input());
+        self.viewer_open = true;
+        self.viewer_tool = tool;
+        self.load_detail(ctx, view);
+    }
+
+    fn close_viewer(&mut self) {
+        self.viewer_open = false;
+        self.viewer_tool = ViewerTool::None;
+        self.selected_id.clear();
+        self.clear_detail();
+    }
+
+    fn step_viewer(&mut self, ctx: &egui::Context, delta: isize) {
+        let order = self.filtered_clip_ids();
+        let Some(next) = step_clip_id(&order, &self.selected_id, delta) else {
+            return;
+        };
+        if let Some(view) = self.clips.iter().find(|c| c.meta.id == next).cloned() {
+            self.load_detail(ctx, view);
+        }
+    }
+
+    fn handle_viewer_keys(&mut self, ctx: &egui::Context) {
+        if !self.viewer_open || self.page != Page::Clips {
+            return;
+        }
+        if self.editing_title {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                self.editing_title = false;
+                self.focus_title = false;
+                if let Some(view) = self.clips.iter().find(|c| c.meta.id == self.selected_id) {
+                    self.title_input = view.meta.title.clone();
+                }
+            }
+            return;
+        }
+        if ctx.text_edit_focused() {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+            self.step_viewer(ctx, -1);
+        } else if ctx
+            .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight))
+        {
+            self.step_viewer(ctx, 1);
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.toggle_play();
         }
     }
 
@@ -845,540 +925,870 @@ impl OuttakesApp {
     }
 
     fn clips_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let mut clicked_id: Option<String> = None;
-        egui::Panel::left("clips-sidebar")
-            .resizable(false)
-            .exact_size(330.0)
-            .show(ui, |ui| {
-                let mut search_changed = false;
-                let resp = Input::search(&mut self.search)
+        let mut action: Option<(CardAction, String)> = None;
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let _ = Input::search(&mut self.search)
                     .placeholder("Search clips, games, tags")
+                    .width(300.0)
                     .show(ui);
-                if resp.response.changed() {
-                    search_changed = true;
-                }
-                let _ = search_changed;
-                ui.add_space(6.0);
                 let filter = self.search.trim().to_lowercase();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for i in 0..self.clips.len() {
-                            let view = self.clips[i].clone();
-                            if !filter.is_empty() {
-                                let hay = format!(
-                                    "{} {} {} {}",
-                                    view.meta.title,
-                                    view.meta.game,
-                                    view.meta.tags.join(" "),
-                                    view.meta.id
-                                )
-                                .to_lowercase();
-                                if !hay.contains(&filter) {
-                                    continue;
-                                }
-                            }
-                            let selected = view.meta.id == self.selected_id;
-                            let thumb = self.thumbnail(ctx, &view.thumb_path);
-                            let title = Self::display_title(&view.meta);
-                            let mut parts = vec![format!("{:.1}s", view.meta.duration)];
-                            if !view.meta.game.is_empty() {
-                                parts.push(view.meta.game.clone());
-                            }
-                            if view.meta.versions.len() > 1
-                                && view.meta.active_file
-                                    != view
-                                        .meta
-                                        .versions
-                                        .first()
-                                        .map(|v| v.file.clone())
-                                        .unwrap_or_default()
-                            {
-                                parts.push("trimmed".to_string());
-                            }
-                            if !view.meta.tags.is_empty() {
-                                parts.push(format!("#{}", view.meta.tags.join(" #")));
-                            }
-                            let meta = parts.join(" - ");
-                            let desired = egui::vec2(ui.available_width(), 64.0);
-                            let (rect, response) =
-                                ui.allocate_exact_size(desired, egui::Sense::click());
-                            let fill = if selected {
-                                ui.visuals().selection.bg_fill.gamma_multiply(0.35)
-                            } else if response.hovered() {
-                                ui.visuals().widgets.hovered.bg_fill
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            ui.painter()
-                                .rect_filled(rect, egui::CornerRadius::same(6), fill);
-                            let content_rect = rect.shrink2(egui::vec2(8.0, 6.0));
-                            let mut child = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(content_rect)
-                                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                            );
-                            let (thumb_rect, _) = child
-                                .allocate_exact_size(egui::vec2(72.0, 42.0), egui::Sense::hover());
-                            if let Some(tex) = &thumb {
-                                child.painter().image(
-                                    tex.id(),
-                                    thumb_rect,
-                                    egui::Rect::from_min_max(
-                                        egui::pos2(0.0, 0.0),
-                                        egui::pos2(1.0, 1.0),
-                                    ),
-                                    Color32::WHITE,
-                                );
-                            } else {
-                                child.painter().rect_filled(
-                                    thumb_rect,
-                                    egui::CornerRadius::same(4),
-                                    ui.visuals().widgets.inactive.bg_fill,
-                                );
-                                child.painter().text(
-                                    thumb_rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "video",
-                                    egui::FontId::default(),
-                                    ui.visuals().weak_text_color(),
-                                );
-                            }
-                            child.add_space(8.0);
-                            child.vertical(|ui| {
-                                ui.set_width((content_rect.width() - 88.0).max(40.0));
-                                ui.label(RichText::new(title).strong());
-                                ui.label(RichText::new(meta).small().weak());
-                            });
-                            if response.clicked() {
-                                clicked_id = Some(view.meta.id.clone());
-                            }
-                        }
-                    });
-            });
-        if let Some(id) = clicked_id {
-            if id != self.selected_id {
-                self.selected_id = id;
-                if let Some(view) = self
+                let count = self
                     .clips
                     .iter()
-                    .find(|c| c.meta.id == self.selected_id)
-                    .cloned()
-                {
-                    self.load_detail(ctx, view);
+                    .filter(|view| clip_matches_filter(view, &filter))
+                    .count();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{count} clip{}", if count == 1 { "" } else { "s" }))
+                            .small()
+                            .weak(),
+                    );
+                });
+            });
+            ui.add_space(10.0);
+
+            let filter = self.search.trim().to_lowercase();
+            let visible: Vec<ClipView> = self
+                .clips
+                .iter()
+                .filter(|view| clip_matches_filter(view, &filter))
+                .cloned()
+                .collect();
+            if visible.is_empty() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(80.0);
+                    if self.clips.is_empty() {
+                        ui.label(RichText::new("No clips yet").size(18.0).strong());
+                        ui.label("Press F9 while playing a game to save the last 30 seconds.");
+                    } else {
+                        ui.label(RichText::new("No matching clips").size(18.0).strong());
+                        ui.label("Try a different search.");
+                    }
+                });
+                return;
+            }
+
+            egui::ScrollArea::vertical()
+                .id_salt("clips-grid-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let spacing = 16.0;
+                    let min_card_w = 235.0;
+                    let available = ui.available_width().max(1.0);
+                    let columns =
+                        (((available + spacing) / (min_card_w + spacing)).floor() as usize).max(1);
+                    let card_w = ((available - spacing * columns.saturating_sub(1) as f32)
+                        / columns as f32)
+                        .floor()
+                        .max(160.0);
+                    let thumb_h = card_w * 9.0 / 16.0;
+                    let card_h = thumb_h + 136.0;
+                    for row in visible.chunks(columns) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = spacing;
+                            for view in row {
+                                if let Some(result) = self.clip_card(ui, ctx, view, card_w, card_h)
+                                {
+                                    action = Some(result);
+                                }
+                            }
+                        });
+                        ui.add_space(spacing);
+                    }
+                });
+        });
+
+        if let Some((card_action, id)) = action {
+            match card_action {
+                CardAction::Open => self.open_viewer(ctx, &id, ViewerTool::None),
+                CardAction::Trim => self.open_viewer(ctx, &id, ViewerTool::Trim),
+                CardAction::Share => self.open_viewer(ctx, &id, ViewerTool::Share),
+                CardAction::Details => self.open_viewer(ctx, &id, ViewerTool::Details),
+                CardAction::Reveal => self.send(ClientCommand::RevealClip { id }),
+                CardAction::Delete => {
+                    self.selected_id = id;
+                    self.confirm_delete = true;
                 }
             }
         }
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("detail-scroll")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    self.clip_detail(ui, ctx);
-                });
-        });
     }
 
-    fn clip_detail(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let view = self
+    fn clip_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        view: &ClipView,
+        card_w: f32,
+        card_h: f32,
+    ) -> Option<(CardAction, String)> {
+        let thumb = self.thumbnail(ctx, &view.thumb_path);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(card_w, card_h), egui::Sense::click());
+        let visuals = ui.visuals().clone();
+        let hovered = response.hovered();
+        let fill = if hovered {
+            visuals.widgets.hovered.bg_fill
+        } else {
+            visuals.widgets.inactive.bg_fill
+        };
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(12), fill);
+        if hovered {
+            ui.painter().rect_stroke(
+                rect,
+                egui::CornerRadius::same(12),
+                egui::Stroke::new(1.0, visuals.selection.bg_fill),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        let thumb_h = card_w * 9.0 / 16.0;
+        let thumb_rect = egui::Rect::from_min_size(rect.min, egui::vec2(card_w, thumb_h));
+        let painter = ui.painter_at(thumb_rect);
+        painter.rect_filled(
+            thumb_rect,
+            egui::CornerRadius::same(12),
+            Color32::from_rgb(12, 12, 14),
+        );
+        if let Some(tex) = &thumb {
+            let tex_size = tex.resolution_vec2();
+            let uv = cover_uv(tex_size.x / tex_size.y, 16.0 / 9.0);
+            painter.image(tex.id(), thumb_rect, uv, Color32::WHITE);
+        } else {
+            painter.text(
+                thumb_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "video",
+                egui::FontId::proportional(13.0),
+                Color32::from_gray(120),
+            );
+        }
+        if view.meta.duration > 0.0 {
+            let text = format_duration_badge(view.meta.duration);
+            let galley =
+                painter.layout_no_wrap(text, egui::FontId::monospace(11.0), Color32::WHITE);
+            let pad = egui::vec2(7.0, 3.0);
+            let size = galley.size() + pad * 2.0;
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(
+                    thumb_rect.right() - size.x - 10.0,
+                    thumb_rect.bottom() - size.y - 10.0,
+                ),
+                size,
+            );
+            painter.rect_filled(
+                pill,
+                egui::CornerRadius::same(10),
+                Color32::from_black_alpha(185),
+            );
+            painter.galley(pill.min + pad, galley, Color32::WHITE);
+        }
+
+        let body_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 12.0, thumb_rect.bottom() + 10.0),
+            egui::pos2(rect.right() - 12.0, rect.bottom() - 10.0),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_width(body_rect.width());
+        child.add(
+            egui::Label::new(RichText::new(Self::display_title(&view.meta)).strong()).truncate(),
+        );
+        child.add(egui::Label::new(RichText::new(clip_meta_line(view)).small().weak()).truncate());
+        child.add_space(4.0);
+        let (tagline, tagged) = clip_tagline(&view.meta);
+        let tag_color = if tagged {
+            visuals.hyperlink_color
+        } else {
+            visuals.weak_text_color()
+        };
+        child.add(egui::Label::new(RichText::new(tagline).small().color(tag_color)).truncate());
+        child.add_space(8.0);
+
+        let tint = visuals.text_color();
+        let mut action = None;
+        child.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let actions = [
+                (CardAction::Trim, Icons::Trim, "Trim clip", false),
+                (CardAction::Share, Icons::Share, "Share clip", false),
+                (CardAction::Details, Icons::Edit, "Clip details", false),
+                (CardAction::Reveal, Icons::Folder, "Open folder", false),
+                (CardAction::Delete, Icons::Delete, "Delete clip", true),
+            ];
+            for (kind, icon, tip, destructive) in actions {
+                let mut button = Button::icon_only(icon.image(tint, 15.0))
+                    .tooltip(tip)
+                    .accessibility_label(tip);
+                if destructive {
+                    button = button.role(fastframe_ui::ButtonRole::Destructive);
+                }
+                if ui.add(button).clicked() {
+                    action = Some(kind);
+                }
+            }
+        });
+        if let Some(kind) = action {
+            return Some((kind, view.meta.id.clone()));
+        }
+        if response.clicked() {
+            return Some((CardAction::Open, view.meta.id.clone()));
+        }
+        None
+    }
+
+    fn viewer_modal(&mut self, ctx: &egui::Context) {
+        if self.page != Page::Clips || !self.viewer_open {
+            return;
+        }
+        let Some(view) = self
             .clips
             .iter()
             .find(|c| c.meta.id == self.selected_id)
-            .cloned();
-        let Some(view) = view else {
-            ui.vertical_centered(|ui| {
-                ui.add_space(80.0);
-                ui.label(RichText::new("No clips yet").size(18.0).strong());
-                ui.label("Press F9 while playing a game to save the last 30 seconds.");
-            });
+            .cloned()
+        else {
+            self.close_viewer();
             return;
         };
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        let order = self.filtered_clip_ids();
+        let index = order.iter().position(|id| id == &view.meta.id).unwrap_or(0);
+        let total = order.len().max(1);
+        let prev_available = step_clip_id(&order, &view.meta.id, -1).is_some();
+        let next_available = step_clip_id(&order, &view.meta.id, 1).is_some();
+
+        let screen = ctx.content_rect().size();
+        let (outer_w, outer_h) = modal_outer_size(screen.x, screen.y);
+        let pad = 16.0;
+        let inner_w = (outer_w - pad * 2.0).max(240.0);
+        let inner_h = (outer_h - pad * 2.0).max(220.0);
+        let tool_open = self.viewer_tool != ViewerTool::None;
+        let heights = viewer_heights(inner_h, tool_open);
+
+        let visuals = ctx.style_of(ctx.theme()).visuals.clone();
+        let frame = egui::Frame::new()
+            .fill(visuals.window_fill)
+            .stroke(visuals.window_stroke)
+            .corner_radius(egui::CornerRadius::same(16))
+            .inner_margin(egui::Margin::same(pad as i8));
+
+        let mut close_requested = false;
+        let mut step_requested: Option<isize> = None;
+        let modal = egui::Modal::new(egui::Id::unique("clip-viewer"))
+            .backdrop_color(Color32::from_black_alpha(185))
+            .frame(frame);
+        let modal_response = modal.show(ctx, |ui| {
+            ui.set_width(inner_w);
+
+            // Header
+            let header_h = VIEWER_HEADER_H;
+            let (header_rect, _) =
+                ui.allocate_exact_size(egui::vec2(inner_w, header_h), egui::Sense::hover());
+            let mut header = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(header_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            let controls_w = 200.0;
+            let title_w = (inner_w - controls_w).max(120.0);
+            let (title_rect, _) =
+                header.allocate_exact_size(egui::vec2(title_w, header_h), egui::Sense::hover());
+            let mut title_ui = header.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(title_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            title_ui.set_width(title_rect.width());
             if self.editing_title {
-                let resp = Input::new(&mut self.title_input).width(360.0).show(ui);
-                if self.focus_title {
-                    resp.response.request_focus();
-                    self.focus_title = false;
-                }
+                title_ui.horizontal(|ui| {
+                    let resp = Input::new(&mut self.title_input)
+                        .width((title_rect.width() - 76.0).max(120.0))
+                        .show(ui);
+                    if self.focus_title {
+                        resp.response.request_focus();
+                        self.focus_title = false;
+                    }
+                    let tint = ui.visuals().text_color();
+                    let save = ui
+                        .add(
+                            Button::icon_only(Icons::Check.image(tint, 16.0))
+                                .tooltip("Save title")
+                                .accessibility_label("Save title"),
+                        )
+                        .clicked();
+                    let cancel = ui
+                        .add(
+                            Button::icon_only(Icons::Cancel.image(tint, 16.0))
+                                .tooltip("Cancel")
+                                .accessibility_label("Cancel title editing"),
+                        )
+                        .clicked();
+                    if cancel {
+                        self.editing_title = false;
+                        self.focus_title = false;
+                        self.title_input = view.meta.title.clone();
+                    } else if resp.submitted || save {
+                        let id = self.selected_id.clone();
+                        self.send(ClientCommand::UpdateClip {
+                            label: "Save title",
+                            id,
+                            title: self.title_input.clone(),
+                            game: view.meta.game.clone(),
+                            tags: view.meta.tags.join(", "),
+                        });
+                    }
+                });
+            } else {
+                title_ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(Self::display_title(&view.meta))
+                                .size(18.0)
+                                .strong(),
+                        )
+                        .truncate(),
+                    );
+                    let tint = ui.visuals().text_color();
+                    if ui
+                        .add(
+                            Button::icon_only(Icons::Edit.image(tint, 15.0))
+                                .tooltip("Edit title")
+                                .accessibility_label("Edit title"),
+                        )
+                        .clicked()
+                    {
+                        self.editing_title = true;
+                        self.focus_title = true;
+                        self.title_input = view.meta.title.clone();
+                    }
+                });
+            }
+            title_ui.add(
+                egui::Label::new(RichText::new(clip_header_meta(&view)).small().weak()).truncate(),
+            );
+
+            header.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let tint = ui.visuals().text_color();
-                let save = ui
-                    .add(
-                        Button::icon_only(Icons::Check.image(tint, 16.0))
-                            .tooltip("Save title")
-                            .accessibility_label("Save title"),
-                    )
-                    .clicked();
-                let cancel = ui
+                if ui
                     .add(
                         Button::icon_only(Icons::Cancel.image(tint, 16.0))
-                            .tooltip("Cancel")
-                            .accessibility_label("Cancel title editing"),
+                            .tooltip("Close")
+                            .accessibility_label("Close clip viewer"),
                     )
-                    .clicked();
-                let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if cancel || escape {
-                    self.editing_title = false;
-                    self.focus_title = false;
-                    self.title_input = view.meta.title.clone();
-                } else if resp.submitted || save {
-                    let id = self.selected_id.clone();
-                    self.send(ClientCommand::UpdateClip {
-                        label: "Save title",
-                        id,
-                        title: self.title_input.clone(),
-                        game: view.meta.game.clone(),
-                        tags: view.meta.tags.join(", "),
-                    });
+                    .clicked()
+                {
+                    close_requested = true;
+                }
+                if ui
+                    .add(
+                        Button::icon_only(Icons::ChevronRight.image(tint, 16.0))
+                            .tooltip("Next clip (Right arrow)")
+                            .accessibility_label("Next clip")
+                            .disabled(!next_available),
+                    )
+                    .clicked()
+                {
+                    step_requested = Some(1);
+                }
+                if ui
+                    .add(
+                        Button::icon_only(Icons::ChevronLeft.image(tint, 16.0))
+                            .tooltip("Previous clip (Left arrow)")
+                            .accessibility_label("Previous clip")
+                            .disabled(!prev_available),
+                    )
+                    .clicked()
+                {
+                    step_requested = Some(-1);
+                }
+                ui.label(
+                    RichText::new(format!("{} / {}", index + 1, total))
+                        .small()
+                        .weak(),
+                );
+            });
+
+            ui.add_space(VIEWER_GAP);
+
+            // Video stage
+            let (stage_rect, stage_response) =
+                ui.allocate_exact_size(egui::vec2(inner_w, heights.stage_h), egui::Sense::click());
+            let painter = ui.painter_at(stage_rect);
+            painter.rect_filled(
+                stage_rect,
+                egui::CornerRadius::same(12),
+                Color32::from_rgb(8, 8, 10),
+            );
+            let aspect = if view.meta.width > 0 && view.meta.height > 0 {
+                view.meta.width as f32 / view.meta.height as f32
+            } else if let Some(tex) = &self.video_texture {
+                let size = tex.resolution_vec2();
+                if size.y > 0.0 {
+                    size.x / size.y
+                } else {
+                    16.0 / 9.0
                 }
             } else {
-                ui.label(
-                    RichText::new(Self::display_title(&view.meta))
-                        .size(22.0)
-                        .strong(),
+                16.0 / 9.0
+            };
+            let (fit_w, fit_h) = fit_size(
+                (stage_rect.width() - 2.0).max(1.0),
+                (stage_rect.height() - 2.0).max(1.0),
+                aspect,
+            );
+            let image_rect =
+                egui::Rect::from_center_size(stage_rect.center(), egui::vec2(fit_w, fit_h));
+            if let Some(tex) = &self.video_texture {
+                painter.image(
+                    tex.id(),
+                    image_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
                 );
-                let tint = ui.visuals().text_color();
-                let edit = ui.add(
-                    Button::icon_only(Icons::Edit.image(tint, 16.0))
-                        .tooltip("Edit title")
-                        .accessibility_label("Edit title"),
+                if !self.video_playing && self.video_error.is_none() {
+                    painter.circle_filled(
+                        image_rect.center(),
+                        26.0,
+                        Color32::from_black_alpha(140),
+                    );
+                    let play_rect =
+                        egui::Rect::from_center_size(image_rect.center(), egui::vec2(24.0, 24.0));
+                    fastframe_ui::Icon::Play.paint(&painter, play_rect, Color32::WHITE);
+                }
+            } else {
+                let text = if let Some(err) = &self.video_error {
+                    format!("Video unavailable: {err}")
+                } else {
+                    "Loading video...".to_string()
+                };
+                painter.text(
+                    stage_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(14.0),
+                    Color32::from_gray(170),
                 );
-                if edit.clicked() {
-                    self.editing_title = true;
-                    self.focus_title = true;
-                    self.title_input = view.meta.title.clone();
+            }
+            if let Some(err) = &self.video_error {
+                if self.video_texture.is_some() {
+                    painter.text(
+                        stage_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("Video error: {err}"),
+                        egui::FontId::proportional(14.0),
+                        Color32::from_rgb(230, 90, 90),
+                    );
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::destructive("Delete")).clicked() {
+            if stage_response.clicked() {
+                self.toggle_play();
+            }
+
+            ui.add_space(VIEWER_GAP);
+
+            // Transport row
+            let (transport_rect, _) = ui.allocate_exact_size(
+                egui::vec2(inner_w, VIEWER_TRANSPORT_H),
+                egui::Sense::hover(),
+            );
+            let mut transport = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(transport_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            transport.set_width(inner_w);
+            let (icon, tip) = if self.video_playing {
+                (Icons::Pause, "Pause")
+            } else {
+                (Icons::Play, "Play")
+            };
+            let tint = transport.visuals().text_color();
+            if transport
+                .add(
+                    Button::icon_only(icon.image(tint, 18.0))
+                        .tooltip(tip)
+                        .accessibility_label(tip),
+                )
+                .clicked()
+            {
+                self.toggle_play();
+            }
+            transport.add_space(4.0);
+            let position = self
+                .player
+                .as_ref()
+                .and_then(|player| player.position())
+                .unwrap_or(0.0);
+            let duration = if self.trim_duration > 0.0 {
+                self.trim_duration
+            } else {
+                view.meta.duration
+            };
+            let time_text = format!(
+                "{} / {}",
+                format_playback_time(position),
+                format_playback_time(duration)
+            );
+            let bar_w = (transport.available_width() - 150.0).max(80.0);
+            let (bar_rect, bar_response) = transport
+                .allocate_exact_size(egui::vec2(bar_w, 24.0), egui::Sense::click_and_drag());
+            let track =
+                egui::Rect::from_center_size(bar_rect.center(), egui::vec2(bar_rect.width(), 6.0));
+            let bar_painter = transport.painter_at(bar_rect);
+            let track_bg = transport.visuals().widgets.inactive.bg_fill;
+            let accent = transport.visuals().selection.bg_fill;
+            bar_painter.rect_filled(track, egui::CornerRadius::same(3), track_bg);
+            if duration > 0.0 {
+                let frac = (position / duration).clamp(0.0, 1.0) as f32;
+                let fill = egui::Rect::from_min_size(
+                    track.min,
+                    egui::vec2(track.width() * frac, track.height()),
+                );
+                bar_painter.rect_filled(fill, egui::CornerRadius::same(3), accent);
+                bar_painter.circle_filled(
+                    egui::pos2(track.left() + track.width() * frac, track.center().y),
+                    5.0,
+                    accent,
+                );
+            }
+            if bar_response.clicked() || bar_response.dragged() {
+                if let Some(pos) = bar_response.interact_pointer_pos() {
+                    if duration > 0.0 {
+                        let frac =
+                            ((pos.x - bar_rect.left()) / bar_rect.width()).clamp(0.0, 1.0) as f64;
+                        self.seek_video(frac * duration);
+                    }
+                }
+            }
+            transport.add_space(8.0);
+            transport.add(
+                egui::Label::new(RichText::new(time_text).monospace())
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
+
+            if tool_open {
+                ui.add_space(VIEWER_GAP);
+                let (tool_rect, _) = ui
+                    .allocate_exact_size(egui::vec2(inner_w, heights.tool_h), egui::Sense::hover());
+                let mut tool_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(tool_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                tool_ui.set_width(inner_w);
+                egui::ScrollArea::vertical()
+                    .id_salt("viewer-tool-scroll")
+                    .max_height(heights.tool_h)
+                    .auto_shrink([false, false])
+                    .show(&mut tool_ui, |ui| {
+                        ui.set_width(inner_w);
+                        self.viewer_tool_body(ui, &view);
+                    });
+            }
+
+            ui.add_space(VIEWER_GAP);
+
+            // Footer actions
+            let (footer_rect, _) =
+                ui.allocate_exact_size(egui::vec2(inner_w, VIEWER_FOOTER_H), egui::Sense::hover());
+            let mut footer = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(footer_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            footer.set_width(inner_w);
+            for (tool, label) in [
+                (ViewerTool::Trim, "Trim"),
+                (ViewerTool::Details, "Details"),
+                (ViewerTool::Share, "Share"),
+            ] {
+                let selected = self.viewer_tool == tool;
+                if footer
+                    .add(Button::new(label).small().selected(selected))
+                    .clicked()
+                {
+                    self.viewer_tool = if selected { ViewerTool::None } else { tool };
+                }
+            }
+            footer.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(Button::destructive("Delete").small()).clicked() {
                     self.confirm_delete = true;
                 }
-                if ui.add(Button::new("Open folder")).clicked() {
+                if ui.add(Button::new("Open folder").small()).clicked() {
                     let id = self.selected_id.clone();
                     self.send(ClientCommand::RevealClip { id });
                 }
+                let (status, color) = if !self.error.is_empty() {
+                    (self.error.clone(), Color32::from_rgb(220, 60, 60))
+                } else if !self.message.is_empty() {
+                    (self.message.clone(), ui.visuals().weak_text_color())
+                } else {
+                    (String::new(), ui.visuals().weak_text_color())
+                };
+                if !status.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(status).small().color(color)).truncate());
+                }
             });
         });
-        let mut meta_parts = vec![format!("{:.1}s", view.meta.duration)];
-        if view.meta.width > 0 && view.meta.height > 0 {
-            meta_parts.push(format!("{}x{}", view.meta.width, view.meta.height));
-        }
-        if !view.meta.game.is_empty() {
-            meta_parts.push(view.meta.game.clone());
-        }
-        if !view.meta.tracks.is_empty() {
-            meta_parts.push(format!("tracks: {}", view.meta.tracks.join(", ")));
-        }
-        ui.label(RichText::new(meta_parts.join(" - ")).small().weak());
-        ui.add_space(8.0);
 
-        // Video surface
-        let video_height = 360.0;
-        let width = ui.available_width().min(760.0);
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, video_height), egui::Sense::click());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(
-            rect,
-            egui::CornerRadius::same(6),
-            Color32::from_rgb(12, 12, 14),
-        );
-        if let Some(tex) = &self.video_texture {
-            let tex_size = tex.resolution_vec2();
-            let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
-            let size = tex_size * scale;
-            let image_rect = egui::Rect::from_center_size(rect.center(), size);
-            painter.image(
-                tex.id(),
-                image_rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            let text = if let Some(err) = &self.video_error {
-                format!("Video unavailable: {err}")
-            } else if self.loaded_key.is_empty() {
-                "Select a clip to preview".to_string()
-            } else {
-                "Loading video...".to_string()
-            };
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                egui::FontId::proportional(14.0),
-                Color32::from_gray(170),
-            );
+        let should_close = close_requested || modal_response.should_close();
+        if should_close {
+            self.close_viewer();
+        } else if let Some(delta) = step_requested {
+            self.step_viewer(ctx, delta);
         }
-        if let Some(err) = &self.video_error {
-            if self.video_texture.is_some() {
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    format!("Video error: {err}"),
-                    egui::FontId::proportional(14.0),
-                    Color32::from_rgb(230, 90, 90),
-                );
-            }
-        }
-        if response.clicked() {
-            self.toggle_play();
-        }
-        let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
-        let position = self
-            .player
-            .as_ref()
-            .and_then(|p| p.position())
-            .unwrap_or(0.0);
-        let row_width = ui.available_width();
-        ui.allocate_ui_with_layout(
-            egui::vec2(row_width, crate::timeline::TIMELINE_HEIGHT),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                let (icon, tip) = if self.video_playing {
-                    (Icons::Pause, "Pause")
-                } else {
-                    (Icons::Play, "Play")
-                };
-                let tint = ui.visuals().text_color();
-                let play_button = Button::icon_only(icon.image(tint, 18.0))
-                    .tooltip(tip)
-                    .accessibility_label(tip);
-                if ui.add(play_button).clicked() {
-                    self.toggle_play();
-                }
-                ui.add_space(4.0);
-                let time_text = format!(
-                    "{} / {}",
-                    format_timestamp(position),
-                    format_timestamp(self.trim_duration)
-                );
-                if can_trim {
-                    let timeline_width = (ui.available_width() - 150.0).max(120.0);
-                    let output = timeline_show(
-                        ui,
-                        &mut self.trim_timeline,
-                        timeline_width,
-                        self.trim_duration,
-                        &mut self.trim_start,
-                        &mut self.trim_end,
-                        position,
-                        self.player.is_some(),
-                    );
-                    if output.start_changed || output.end_changed {
-                        self.set_trim_fields();
-                    }
-                    if output.loop_start {
-                        self.start_trim_loop();
-                    } else if let Some(sec) = output.seek {
-                        self.seek_video(sec);
-                    }
-                }
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(RichText::new(time_text).monospace())
-                        .wrap_mode(egui::TextWrapMode::Extend),
-                );
-                ui.add_space(8.0);
-            },
-        );
-        ui.add_space(6.0);
+    }
 
-        // Trim controls directly below the seek bar.
-        let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
-        let trim_row_width = ui.available_width();
-        let mut start_resp = None;
-        let mut end_resp = None;
-        ui.allocate_ui_with_layout(
-            egui::vec2(trim_row_width, 36.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.label(RichText::new("Start").small().weak());
-                start_resp = Some(
-                    Input::new(&mut self.trim_start_field)
-                        .width(110.0)
-                        .placeholder("m:ss.s")
-                        .show(ui),
-                );
-                ui.add_space(6.0);
-                ui.label(RichText::new("End").small().weak());
-                end_resp = Some(
-                    Input::new(&mut self.trim_end_field)
-                        .width(110.0)
-                        .placeholder("m:ss.s")
-                        .show(ui),
-                );
-                ui.add_space(8.0);
-                if ui
-                    .add(Button::primary("Trim clip").disabled(self.trimming || !can_trim))
-                    .clicked()
-                {
-                    match self.read_trim_fields() {
-                        Ok((start, end)) => {
-                            let id = self.selected_id.clone();
-                            self.trimming = true;
-                            self.set_message("Trimming clip...");
-                            self.send(ClientCommand::TrimClip { id, start, end });
+    fn viewer_tool_body(&mut self, ui: &mut egui::Ui, view: &ClipView) {
+        match self.viewer_tool {
+            ViewerTool::None => {}
+            ViewerTool::Trim => {
+                let can_trim = self.trim_duration >= MIN_TRIM_SECONDS;
+                let position = self
+                    .player
+                    .as_ref()
+                    .and_then(|player| player.position())
+                    .unwrap_or(0.0);
+                let row_width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(row_width, crate::timeline::TIMELINE_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let timeline_width = (ui.available_width() - 138.0).max(120.0);
+                        let output = timeline_show(
+                            ui,
+                            &mut self.trim_timeline,
+                            timeline_width,
+                            self.trim_duration,
+                            &mut self.trim_start,
+                            &mut self.trim_end,
+                            position,
+                            self.player.is_some(),
+                        );
+                        if output.start_changed || output.end_changed {
+                            self.set_trim_fields();
                         }
-                        Err(err) => self.set_error(format!("Trim: {err}")),
+                        if output.loop_start {
+                            self.start_trim_loop();
+                        } else if let Some(sec) = output.seek {
+                            self.seek_video(sec);
+                        }
+                        ui.add_space(4.0);
+                        let time_text = format!(
+                            "{} / {}",
+                            format_timestamp(position),
+                            format_timestamp(self.trim_duration)
+                        );
+                        ui.add(
+                            egui::Label::new(RichText::new(time_text).monospace())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    },
+                );
+                ui.add_space(4.0);
+                let mut start_resp = None;
+                let mut end_resp = None;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(row_width, 34.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(RichText::new("Start").small().weak());
+                        start_resp = Some(
+                            Input::new(&mut self.trim_start_field)
+                                .width(104.0)
+                                .placeholder("m:ss.s")
+                                .show(ui),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("End").small().weak());
+                        end_resp = Some(
+                            Input::new(&mut self.trim_end_field)
+                                .width(104.0)
+                                .placeholder("m:ss.s")
+                                .show(ui),
+                        );
+                        ui.add_space(6.0);
+                        if ui
+                            .add(
+                                Button::primary("Trim clip")
+                                    .small()
+                                    .disabled(self.trimming || !can_trim),
+                            )
+                            .clicked()
+                        {
+                            match self.read_trim_fields() {
+                                Ok((start, end)) => {
+                                    let id = self.selected_id.clone();
+                                    self.trimming = true;
+                                    self.set_message("Trimming clip...");
+                                    self.send(ClientCommand::TrimClip { id, start, end });
+                                }
+                                Err(err) => self.set_error(format!("Trim: {err}")),
+                            }
+                        }
+                        if self.version_choices.len() > 1 {
+                            let current_label = self
+                                .version_choices
+                                .get(self.version_idx)
+                                .map(|version| version_label(version, self.version_idx))
+                                .unwrap_or_else(|| "Original".to_string());
+                            egui::ComboBox::from_id_salt("version-select")
+                                .selected_text(current_label)
+                                .show_ui(ui, |ui| {
+                                    for i in 0..self.version_choices.len() {
+                                        let label = version_label(&self.version_choices[i], i);
+                                        ui.selectable_value(&mut self.version_idx, i, label);
+                                    }
+                                });
+                            if ui
+                                .add(Button::new("Restore").small().disabled(self.trimming))
+                                .clicked()
+                            {
+                                if let Some(version) =
+                                    self.version_choices.get(self.version_idx).cloned()
+                                {
+                                    let id = self.selected_id.clone();
+                                    self.set_message("Restoring version...");
+                                    self.send(ClientCommand::RestoreVersion {
+                                        id,
+                                        file: version.file,
+                                    });
+                                }
+                            }
+                        }
+                    },
+                );
+                if let (Some(start_resp), Some(end_resp)) = (start_resp, end_resp) {
+                    if !self.trim_syncing && can_trim {
+                        if start_resp.response.changed() || end_resp.response.changed() {
+                            if let (Ok(s), Ok(e)) = (
+                                parse_timestamp(&self.trim_start_field),
+                                parse_timestamp(&self.trim_end_field),
+                            ) {
+                                let (s, e) = trim_range(s, e, self.trim_duration);
+                                self.trim_start = s;
+                                self.trim_end = e;
+                            }
+                        }
+                        if start_resp.submitted || end_resp.submitted {
+                            if let Ok((s, _)) = self.read_trim_fields() {
+                                self.seek_video(s);
+                            }
+                        }
                     }
                 }
-                let show_versions = self.version_choices.len() > 1;
-                if show_versions {
-                    let current_label = self
-                        .version_choices
-                        .get(self.version_idx)
-                        .map(|v| version_label(v, self.version_idx))
-                        .unwrap_or_else(|| "Original".to_string());
-                    egui::ComboBox::from_id_salt("version-select")
-                        .selected_text(current_label)
+                if can_trim {
+                    ui.label(
+                        RichText::new(format!(
+                            "Selected {} of {}",
+                            format_timestamp((self.trim_end - self.trim_start).max(0.0)),
+                            format_timestamp(self.trim_duration)
+                        ))
+                        .small()
+                        .weak(),
+                    );
+                }
+            }
+            ViewerTool::Details => {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label("Game");
+                        ui.add(Input::new(&mut self.game_input).width(280.0));
+                    });
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.label("Tags");
+                        ui.add(Input::new(&mut self.tags_input).width(280.0));
+                    });
+                });
+                if ui.add(Button::primary("Save details").small()).clicked() {
+                    let id = self.selected_id.clone();
+                    self.send(ClientCommand::UpdateClip {
+                        label: "Save details",
+                        id,
+                        title: self.title_input.clone(),
+                        game: self.game_input.clone(),
+                        tags: self.tags_input.clone(),
+                    });
+                }
+            }
+            ViewerTool::Share => {
+                ui.label(
+                    RichText::new(
+                        "Re-encode a lower-quality copy and upload it to your S3-compatible server.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                let preset_label = SHARE_PRESETS
+                    .get(self.share_preset_idx)
+                    .map(|preset| preset.label)
+                    .unwrap_or("Good");
+                ui.horizontal(|ui| {
+                    ui.label("Preset");
+                    egui::ComboBox::from_id_salt("share-preset")
+                        .selected_text(preset_label)
                         .show_ui(ui, |ui| {
-                            for i in 0..self.version_choices.len() {
-                                let label = version_label(&self.version_choices[i], i);
-                                ui.selectable_value(&mut self.version_idx, i, label);
+                            for (i, preset) in SHARE_PRESETS.iter().enumerate() {
+                                ui.selectable_value(&mut self.share_preset_idx, i, preset.label);
                             }
                         });
+                    if ui.add(Button::primary("Share").small()).clicked() {
+                        let id = self.selected_id.clone();
+                        let preset = SHARE_PRESETS
+                            .get(self.share_preset_idx)
+                            .map(|preset| preset.id)
+                            .unwrap_or("good")
+                            .to_string();
+                        self.set_message("Preparing share copy...");
+                        self.send(ClientCommand::ShareClip { id, preset });
+                    }
+                });
+                let preset_id = SHARE_PRESETS
+                    .get(self.share_preset_idx)
+                    .map(|preset| preset.id)
+                    .unwrap_or("good");
+                let rec = view.meta.shares.get(preset_id);
+                let (status_text, link) = match rec {
+                    None => ("Not shared yet".to_string(), String::new()),
+                    Some(rec) if rec.status.is_empty() => {
+                        ("Not shared yet".to_string(), String::new())
+                    }
+                    Some(rec) => {
+                        let text = match rec.status.as_str() {
+                            "encoding" => "Encoding share copy...".to_string(),
+                            "uploading" => "Uploading...".to_string(),
+                            "error" => format!("Share failed: {}", rec.error),
+                            "done" => format!("Shared: {}", rec.url),
+                            other => other.to_string(),
+                        };
+                        (text, rec.url.clone())
+                    }
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(status_text).small().weak());
                     if ui
-                        .add(Button::new("Restore version").disabled(self.trimming))
+                        .add(Button::new("Copy link").small().disabled(link.is_empty()))
                         .clicked()
                     {
-                        if let Some(version) = self.version_choices.get(self.version_idx).cloned() {
-                            let id = self.selected_id.clone();
-                            self.set_message("Restoring version...");
-                            self.send(ClientCommand::RestoreVersion {
-                                id,
-                                file: version.file,
-                            });
-                        }
+                        ui.ctx().copy_text(link.clone());
+                        self.set_message("Share link copied");
                     }
-                }
-            },
-        );
-        if let (Some(start_resp), Some(end_resp)) = (start_resp, end_resp) {
-            if !self.trim_syncing && can_trim {
-                if start_resp.response.changed() || end_resp.response.changed() {
-                    if let (Ok(s), Ok(e)) = (
-                        parse_timestamp(&self.trim_start_field),
-                        parse_timestamp(&self.trim_end_field),
-                    ) {
-                        let (s, e) = trim_range(s, e, self.trim_duration);
-                        self.trim_start = s;
-                        self.trim_end = e;
-                    }
-                }
-                if start_resp.submitted || end_resp.submitted {
-                    if let Ok((s, _)) = self.read_trim_fields() {
-                        self.seek_video(s);
-                    }
-                }
-            }
-        }
-        if can_trim {
-            ui.label(
-                RichText::new(format!(
-                    "Selected {} of {}",
-                    format_timestamp((self.trim_end - self.trim_start).max(0.0)),
-                    format_timestamp(self.trim_duration)
-                ))
-                .small()
-                .weak(),
-            );
-        }
-        ui.add_space(10.0);
-
-        // Details
-        let meta_group = GroupBox::new().title("Details").show(ui, |ui| {
-            ui.set_max_width(680.0);
-            ui.label("Game");
-            ui.add(Input::new(&mut self.game_input));
-            ui.label("Tags");
-            ui.add(Input::new(&mut self.tags_input));
-            if ui.add(Button::primary("Save details")).clicked() {
-                let id = self.selected_id.clone();
-                self.send(ClientCommand::UpdateClip {
-                    label: "Save details",
-                    id,
-                    title: self.title_input.clone(),
-                    game: self.game_input.clone(),
-                    tags: self.tags_input.clone(),
                 });
+                let mut link_value = link;
+                ui.add_enabled(
+                    false,
+                    egui::TextEdit::singleline(&mut link_value).hint_text("Share link"),
+                );
             }
-        });
-        let _ = meta_group;
-        ui.add_space(10.0);
+        }
+    }
 
-        // Share
-        GroupBox::new().title("Share").show(ui, |ui| {
-            ui.set_max_width(720.0);
-            ui.label(
-                RichText::new(
-                    "Re-encode a lower-quality copy and upload it to your S3-compatible server.",
-                )
-                .small()
-                .weak(),
-            );
-            let preset_label = SHARE_PRESETS
-                .get(self.share_preset_idx)
-                .map(|p| p.label)
-                .unwrap_or("Good");
-            ui.horizontal(|ui| {
-                ui.label("Preset");
-                egui::ComboBox::from_id_salt("share-preset")
-                    .selected_text(preset_label)
-                    .show_ui(ui, |ui| {
-                        for (i, preset) in SHARE_PRESETS.iter().enumerate() {
-                            ui.selectable_value(&mut self.share_preset_idx, i, preset.label);
-                        }
-                    });
-                if ui.add(Button::primary("Share")).clicked() {
-                    let id = self.selected_id.clone();
-                    let preset = SHARE_PRESETS
-                        .get(self.share_preset_idx)
-                        .map(|p| p.id)
-                        .unwrap_or("good")
-                        .to_string();
-                    self.set_message("Preparing share copy...");
-                    self.send(ClientCommand::ShareClip { id, preset });
-                }
-            });
-            let preset_id = SHARE_PRESETS
-                .get(self.share_preset_idx)
-                .map(|p| p.id)
-                .unwrap_or("good");
-            let rec = view.meta.shares.get(preset_id);
-            let (status_text, link) = match rec {
-                None => ("Not shared yet".to_string(), String::new()),
-                Some(rec) if rec.status.is_empty() => ("Not shared yet".to_string(), String::new()),
-                Some(rec) => {
-                    let text = match rec.status.as_str() {
-                        "encoding" => "Encoding share copy...".to_string(),
-                        "uploading" => "Uploading...".to_string(),
-                        "error" => format!("Share failed: {}", rec.error),
-                        "done" => format!("Shared: {}", rec.url),
-                        other => other.to_string(),
-                    };
-                    (text, rec.url.clone())
-                }
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&status_text).small().weak());
-                if ui
-                    .add(Button::new("Copy link").disabled(link.is_empty()))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(link.clone());
-                    self.set_message("Share link copied");
-                }
-            });
-            let mut link_value = link;
-            ui.add_enabled(
-                false,
-                egui::TextEdit::singleline(&mut link_value).hint_text("Share link"),
-            );
-        });
-        ui.add_space(10.0);
-
+    fn delete_dialog(&mut self, ctx: &egui::Context) {
         let answer = AlertDialog::new("delete-clip")
             .title("Delete clip?")
             .description("This removes the clip, all its versions and local share copies. This cannot be undone.")
@@ -1386,7 +1796,7 @@ impl OuttakesApp {
             .ok_text("Delete")
             .destructive()
             .show(ctx, &mut self.confirm_delete);
-        if answer.action == Some(AlertDialogAction::Ok) {
+        if answer.action == Some(AlertDialogAction::Ok) && !self.selected_id.is_empty() {
             let id = self.selected_id.clone();
             self.send(ClientCommand::DeleteClip { id });
         }
@@ -1534,12 +1944,185 @@ impl OuttakesApp {
     }
 }
 
+struct ViewerHeights {
+    stage_h: f32,
+    tool_h: f32,
+}
+
+fn modal_outer_size(screen_w: f32, screen_h: f32) -> (f32, f32) {
+    let width = (screen_w - 48.0).clamp(240.0, 1480.0);
+    let height = (screen_h - 48.0).clamp(240.0, 940.0);
+    (width, height)
+}
+
+fn viewer_heights(inner_h: f32, tool_open: bool) -> ViewerHeights {
+    let gaps = if tool_open {
+        VIEWER_GAP * 4.0
+    } else {
+        VIEWER_GAP * 3.0
+    };
+    let base = (inner_h - VIEWER_HEADER_H - VIEWER_TRANSPORT_H - VIEWER_FOOTER_H - gaps).max(80.0);
+    let tool_h = if tool_open {
+        let max_tool = (base - 80.0).max(0.0);
+        (base * 0.3).clamp(120.0, 180.0).min(max_tool)
+    } else {
+        0.0
+    };
+    ViewerHeights {
+        stage_h: (base - tool_h).max(80.0),
+        tool_h,
+    }
+}
+
+fn fit_size(max_w: f32, max_h: f32, aspect: f32) -> (f32, f32) {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        16.0 / 9.0
+    };
+    let width_at_full_height = max_h * aspect;
+    if width_at_full_height <= max_w {
+        (width_at_full_height, max_h)
+    } else {
+        (max_w, max_w / aspect)
+    }
+}
+
+fn cover_uv(tex_aspect: f32, target_aspect: f32) -> egui::Rect {
+    let tex_aspect = if tex_aspect.is_finite() && tex_aspect > 0.0 {
+        tex_aspect
+    } else {
+        target_aspect
+    };
+    let (u0, v0, u1, v1) = if tex_aspect > target_aspect {
+        let visible = target_aspect / tex_aspect;
+        let margin = (1.0 - visible) / 2.0;
+        (margin, 0.0, 1.0 - margin, 1.0)
+    } else {
+        let visible = tex_aspect / target_aspect;
+        let margin = (1.0 - visible) / 2.0;
+        (0.0, margin, 1.0, 1.0 - margin)
+    };
+    egui::Rect::from_min_max(egui::pos2(u0, v0), egui::pos2(u1, v1))
+}
+
+fn clip_matches_filter(view: &ClipView, filter_lower: &str) -> bool {
+    if filter_lower.is_empty() {
+        return true;
+    }
+    let hay = format!(
+        "{} {} {} {}",
+        view.meta.title,
+        view.meta.game,
+        view.meta.tags.join(" "),
+        view.meta.id
+    )
+    .to_lowercase();
+    hay.contains(filter_lower)
+}
+
+fn step_clip_id(ids: &[String], current: &str, delta: isize) -> Option<String> {
+    let index = ids.iter().position(|id| id == current)?;
+    let next = index as isize + delta;
+    if next < 0 || next >= ids.len() as isize {
+        return None;
+    }
+    Some(ids[next as usize].clone())
+}
+
+fn format_clip_date(created_at: &str) -> Option<String> {
+    let date = chrono::DateTime::parse_from_rfc3339(created_at).ok()?;
+    Some(
+        date.with_timezone(&chrono::Local)
+            .format("%b %d, %I:%M %p")
+            .to_string(),
+    )
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.1} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.0} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.0} KB", value / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn clip_meta_line(view: &ClipView) -> String {
+    let mut parts = Vec::new();
+    if let Some(date) = format_clip_date(&view.meta.created_at) {
+        parts.push(date);
+    }
+    if view.meta.width > 0 && view.meta.height > 0 {
+        parts.push(format!("{}x{}", view.meta.width, view.meta.height));
+    }
+    if !view.active_path.is_empty() {
+        if let Ok(metadata) = std::fs::metadata(&view.active_path) {
+            if metadata.len() > 0 {
+                parts.push(format_file_size(metadata.len()));
+            }
+        }
+    }
+    parts.join(" · ")
+}
+
+fn clip_header_meta(view: &ClipView) -> String {
+    let mut parts = Vec::new();
+    let meta = clip_meta_line(view);
+    if !meta.is_empty() {
+        parts.push(meta);
+    }
+    if !view.meta.tracks.is_empty() {
+        parts.push(format!("tracks: {}", view.meta.tracks.join(", ")));
+    }
+    parts.join(" · ")
+}
+
+fn clip_tagline(meta: &ClipMeta) -> (String, bool) {
+    let tagged = !meta.game.trim().is_empty();
+    let mut text = if tagged {
+        meta.game.trim().to_string()
+    } else {
+        "Untagged".to_string()
+    };
+    if !meta.tags.is_empty() {
+        text.push_str(" · #");
+        text.push_str(&meta.tags.join(" #"));
+    }
+    (text, tagged)
+}
+
+fn format_duration_badge(seconds: f64) -> String {
+    let rounded = seconds.max(0.0).round() as i64;
+    if rounded >= 60 {
+        format!("{}:{:02}", rounded / 60, rounded % 60)
+    } else {
+        format!("{rounded}s")
+    }
+}
+
+fn format_playback_time(seconds: f64) -> String {
+    let whole = if seconds.is_finite() {
+        seconds.max(0.0).floor() as i64
+    } else {
+        0
+    };
+    format!("{}:{:02}", whole / 60, whole % 60)
+}
+
 fn preview_dimensions(width: i32, height: i32) -> Option<(u32, u32)> {
     if width <= 0 || height <= 0 {
         return None;
     }
-    const MAX_WIDTH: f64 = 640.0;
-    const MAX_HEIGHT: f64 = 360.0;
+    const MAX_WIDTH: f64 = 1280.0;
+    const MAX_HEIGHT: f64 = 720.0;
     let w = width as f64;
     let h = height as f64;
     let scale = (MAX_WIDTH / w).min(MAX_HEIGHT / h).min(1.0);
@@ -1576,11 +2159,7 @@ impl eframe::App for OuttakesApp {
         }
         self.handle_events(&ctx);
         self.update_video(&ctx);
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            if matches!(self.page, Page::Clips) && !self.loaded_key.is_empty() {
-                self.toggle_play();
-            }
-        }
+        self.handle_viewer_keys(&ctx);
         // Keep the 1 Hz poll and playhead/timeline reflections alive.
         ctx.request_repaint_after(Duration::from_millis(100));
 
@@ -1588,9 +2167,13 @@ impl eframe::App for OuttakesApp {
             self.header(ui);
         });
         match self.page {
-            Page::Clips => self.clips_page(ui, &ctx),
+            Page::Clips => {
+                self.clips_page(ui, &ctx);
+                self.viewer_modal(&ctx);
+            }
             Page::Settings => self.settings_page(ui),
         }
+        self.delete_dialog(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1602,5 +2185,47 @@ impl eframe::App for OuttakesApp {
         if let Some(worker) = self.worker.take() {
             worker.shutdown(quit_daemon);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_clip_id_clamps_at_ends() {
+        let ids = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert_eq!(step_clip_id(&ids, "b", -1).as_deref(), Some("a"));
+        assert_eq!(step_clip_id(&ids, "b", 1).as_deref(), Some("c"));
+        assert_eq!(step_clip_id(&ids, "a", -1), None);
+        assert_eq!(step_clip_id(&ids, "c", 1), None);
+        assert_eq!(step_clip_id(&ids, "missing", 1), None);
+    }
+
+    #[test]
+    fn fit_size_preserves_aspect_inside_bounds() {
+        let (w, h) = fit_size(1000.0, 400.0, 16.0 / 9.0);
+        assert!(w <= 1000.0 + 0.01 && h <= 400.0 + 0.01);
+        assert!((w / h - 16.0 / 9.0).abs() < 0.01);
+        let (w, h) = fit_size(400.0, 800.0, 1.0);
+        assert_eq!((w, h), (400.0, 400.0));
+    }
+
+    #[test]
+    fn viewer_layout_keeps_video_dominant() {
+        let closed = viewer_heights(688.0, false);
+        assert!(closed.tool_h == 0.0);
+        assert!(closed.stage_h > 500.0);
+        let open = viewer_heights(688.0, true);
+        assert!(open.tool_h >= 120.0);
+        assert!(open.stage_h > open.tool_h);
+    }
+
+    #[test]
+    fn duration_and_size_formatting() {
+        assert_eq!(format_duration_badge(19.4), "19s");
+        assert_eq!(format_duration_badge(61.2), "1:01");
+        assert_eq!(format_playback_time(61.9), "1:01");
+        assert_eq!(format_file_size(82 * 1024 * 1024), "82 MB");
     }
 }
