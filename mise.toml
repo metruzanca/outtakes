@@ -72,7 +72,11 @@ cd "$(git rev-parse --show-toplevel)"
 bin="$PWD/.dev/bin"
 target="$PWD/.dev/target"
 mkdir -p "$bin" "$target"
-nix-shell --run "cargo build --workspace --target-dir '$target'"
+if [ -n "${IN_NIX_SHELL:-}" ]; then
+  cargo build --workspace --target-dir "$target"
+else
+  nix-shell --run "cargo build --workspace --target-dir '$target'"
+fi
 
 dev_daemon_pids() {
   for pid in $(pgrep -x outtakesd 2>/dev/null || true); do

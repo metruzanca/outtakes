@@ -129,6 +129,7 @@ All development commands live in `mise.toml`:
 
 ```sh
 mise dev             # build local binaries and run the app in dev mode
+nix-shell --run 'mise dev'  # same, when not already inside the dev shell
 mise dev-stop        # stop the local dev tray daemon
 mise build           # build the UI and daemon binaries
 mise fmt             # format Rust source files
