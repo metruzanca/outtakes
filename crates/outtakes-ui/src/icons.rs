@@ -12,7 +12,7 @@ fastframe_icons::icons! {
         ChevronRight => lucide "chevron-right",
         Trim => "scissors",
         Folder => "folder",
-        Share => "link",
+        Upload => "upload",
         Delete => lucide "trash-2",
     }
 }

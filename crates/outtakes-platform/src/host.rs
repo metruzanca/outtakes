@@ -2,12 +2,15 @@ use outtakes_core::{APP_ID, Host};
 use tokio::process::Command;
 
 /// Environment variables host tools need for the graphical session and audio.
+///
+/// Do not forward `DBUS_SESSION_BUS_ADDRESS`: inside Flatpak it points at the
+/// sandbox bus (`/run/flatpak/bus`), which host programs cannot use.
+/// `flatpak-spawn --host` supplies the real host session bus.
 pub const HOST_ENV_KEYS: &[&str] = &[
     "WAYLAND_DISPLAY",
     "DISPLAY",
     "XDG_RUNTIME_DIR",
     "XDG_CURRENT_DESKTOP",
-    "DBUS_SESSION_BUS_ADDRESS",
     "XAUTHORITY",
 ];
 
@@ -54,5 +57,16 @@ impl Host for FlatpakHost {
 
     fn in_flatpak(&self) -> bool {
         Self::in_flatpak()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_env_does_not_forward_the_sandbox_bus() {
+        assert!(!HOST_ENV_KEYS.contains(&"DBUS_SESSION_BUS_ADDRESS"));
+        assert!(HOST_ENV_KEYS.contains(&"WAYLAND_DISPLAY"));
     }
 }

@@ -34,14 +34,14 @@ enum ViewerTool {
     None,
     Trim,
     Details,
-    Share,
+    Upload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CardAction {
     Open,
     Trim,
-    Share,
+    Upload,
     Details,
     Reveal,
     Delete,
@@ -129,6 +129,7 @@ pub struct OuttakesApp {
     settings_message: String,
     settings_error: String,
     settings_saving: bool,
+    upload_setup_missing: Option<Vec<String>>,
 }
 
 impl OuttakesApp {
@@ -215,6 +216,7 @@ impl OuttakesApp {
             settings_message: String::new(),
             settings_error: String::new(),
             settings_saving: false,
+            upload_setup_missing: None,
         }
     }
 
@@ -306,8 +308,8 @@ impl OuttakesApp {
                     Ok(()) => {
                         if label == "Save clip" {
                             self.set_message("Saving clip...");
-                        } else if label == "Share" {
-                            self.set_message("Sharing clip...");
+                        } else if label == "Upload" {
+                            self.set_message("Preparing upload...");
                         } else if label == "Delete" {
                             self.close_viewer();
                             self.set_message("Clip deleted");
@@ -317,7 +319,18 @@ impl OuttakesApp {
                             self.set_message(format!("{label} complete"));
                         }
                     }
-                    Err(err) => self.set_error(format!("{label}: {err}")),
+                    Err(err) => {
+                        if label == "Upload" {
+                            if let Some(missing) = parse_s3_setup_error(&err) {
+                                self.upload_setup_missing = Some(missing);
+                                self.error.clear();
+                            } else {
+                                self.set_error(format!("Upload: {err}"));
+                            }
+                        } else {
+                            self.set_error(format!("{label}: {err}"));
+                        }
+                    }
                 },
                 UiEvent::Settings(result) => match result {
                     Ok(view) => {
@@ -400,6 +413,9 @@ impl OuttakesApp {
         ctx.memory_mut(|memory| memory.stop_text_input());
         self.viewer_open = true;
         self.viewer_tool = tool;
+        if tool == ViewerTool::Upload && !self.settings_loaded {
+            self.send(ClientCommand::LoadSettings);
+        }
         self.load_detail(ctx, view);
     }
 
@@ -407,7 +423,44 @@ impl OuttakesApp {
         self.viewer_open = false;
         self.viewer_tool = ViewerTool::None;
         self.selected_id.clear();
+        self.upload_setup_missing = None;
         self.clear_detail();
+    }
+
+    fn current_upload_missing(&self) -> Vec<String> {
+        if let Some(missing) = &self.upload_setup_missing {
+            return missing.clone();
+        }
+        if !self.settings_loaded {
+            return Vec::new();
+        }
+        let mut missing = Vec::new();
+        if self.s3_endpoint.trim().is_empty() {
+            missing.push("Endpoint URL".to_string());
+        }
+        if self.s3_bucket.trim().is_empty() {
+            missing.push("Bucket".to_string());
+        }
+        if self.s3_access.trim().is_empty() {
+            missing.push("Access key".to_string());
+        }
+        if self.s3_secret.trim().is_empty() {
+            missing.push("Secret key".to_string());
+        }
+        if self.s3_public.trim().is_empty() {
+            missing.push("Public base URL".to_string());
+        }
+        missing
+    }
+
+    fn open_upload_settings(&mut self) {
+        self.page = Page::Settings;
+        self.message = "Configure S3-compatible upload settings, then save.".to_string();
+        self.error.clear();
+        self.close_viewer();
+        if !self.settings_loaded {
+            self.send(ClientCommand::LoadSettings);
+        }
     }
 
     fn step_viewer(&mut self, ctx: &egui::Context, delta: isize) {
@@ -689,6 +742,7 @@ impl OuttakesApp {
         self.app_streams = view.app_streams.clone();
         self.settings_base = Some(cfg);
         self.settings_error.clear();
+        self.upload_setup_missing = None;
     }
 
     fn read_trim_fields(&mut self) -> Result<(f64, f64), String> {
@@ -1004,7 +1058,7 @@ impl OuttakesApp {
             match card_action {
                 CardAction::Open => self.open_viewer(ctx, &id, ViewerTool::None),
                 CardAction::Trim => self.open_viewer(ctx, &id, ViewerTool::Trim),
-                CardAction::Share => self.open_viewer(ctx, &id, ViewerTool::Share),
+                CardAction::Upload => self.open_viewer(ctx, &id, ViewerTool::Upload),
                 CardAction::Details => self.open_viewer(ctx, &id, ViewerTool::Details),
                 CardAction::Reveal => self.send(ClientCommand::RevealClip { id }),
                 CardAction::Delete => {
@@ -1116,7 +1170,7 @@ impl OuttakesApp {
             ui.spacing_mut().item_spacing.x = 4.0;
             let actions = [
                 (CardAction::Trim, Icons::Trim, "Trim clip", false),
-                (CardAction::Share, Icons::Share, "Share clip", false),
+                (CardAction::Upload, Icons::Upload, "Upload clip", false),
                 (CardAction::Details, Icons::Edit, "Clip details", false),
                 (CardAction::Reveal, Icons::Folder, "Open folder", false),
                 (CardAction::Delete, Icons::Delete, "Delete clip", true),
@@ -1504,7 +1558,7 @@ impl OuttakesApp {
             for (tool, label) in [
                 (ViewerTool::Trim, "Trim"),
                 (ViewerTool::Details, "Details"),
-                (ViewerTool::Share, "Share"),
+                (ViewerTool::Upload, "Upload"),
             ] {
                 let selected = self.viewer_tool == tool;
                 if footer
@@ -1716,7 +1770,38 @@ impl OuttakesApp {
                     });
                 }
             }
-            ViewerTool::Share => {
+            ViewerTool::Upload => {
+                let missing = self.current_upload_missing();
+                if !missing.is_empty() {
+                    let panel_fill = ui.visuals().widgets.inactive.bg_fill;
+                    let stroke = ui.visuals().widgets.inactive.bg_stroke;
+                    egui::Frame::new()
+                        .fill(panel_fill)
+                        .stroke(stroke)
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Upload is not set up yet")
+                                    .strong(),
+                            );
+                            ui.label(
+                                "Go to Settings and configure your S3-compatible upload server before uploading clips.",
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Still needed or invalid: {}",
+                                    missing.join(", ")
+                                ))
+                                .small()
+                                .weak(),
+                            );
+                            if ui.add(Button::primary("Open Settings").small()).clicked() {
+                                self.open_upload_settings();
+                            }
+                        });
+                    return;
+                }
                 ui.label(
                     RichText::new(
                         "Re-encode a lower-quality copy and upload it to your S3-compatible server.",
@@ -1730,21 +1815,21 @@ impl OuttakesApp {
                     .unwrap_or("Good");
                 ui.horizontal(|ui| {
                     ui.label("Preset");
-                    egui::ComboBox::from_id_salt("share-preset")
+                    egui::ComboBox::from_id_salt("upload-preset")
                         .selected_text(preset_label)
                         .show_ui(ui, |ui| {
                             for (i, preset) in SHARE_PRESETS.iter().enumerate() {
                                 ui.selectable_value(&mut self.share_preset_idx, i, preset.label);
                             }
                         });
-                    if ui.add(Button::primary("Share").small()).clicked() {
+                    if ui.add(Button::primary("Upload").small()).clicked() {
                         let id = self.selected_id.clone();
                         let preset = SHARE_PRESETS
                             .get(self.share_preset_idx)
                             .map(|preset| preset.id)
                             .unwrap_or("good")
                             .to_string();
-                        self.set_message("Preparing share copy...");
+                        self.set_message("Preparing upload...");
                         self.send(ClientCommand::ShareClip { id, preset });
                     }
                 });
@@ -1754,36 +1839,35 @@ impl OuttakesApp {
                     .unwrap_or("good");
                 let rec = view.meta.shares.get(preset_id);
                 let (status_text, link) = match rec {
-                    None => ("Not shared yet".to_string(), String::new()),
+                    None => ("Not uploaded yet".to_string(), String::new()),
                     Some(rec) if rec.status.is_empty() => {
-                        ("Not shared yet".to_string(), String::new())
+                        ("Not uploaded yet".to_string(), String::new())
                     }
                     Some(rec) => {
                         let text = match rec.status.as_str() {
-                            "encoding" => "Encoding share copy...".to_string(),
+                            "encoding" => "Encoding upload copy...".to_string(),
                             "uploading" => "Uploading...".to_string(),
-                            "error" => format!("Share failed: {}", rec.error),
-                            "done" => format!("Shared: {}", rec.url),
+                            "error" => format!("Upload failed: {}", rec.error),
+                            "done" => "Uploaded".to_string(),
                             other => other.to_string(),
                         };
                         (text, rec.url.clone())
                     }
                 };
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(status_text).small().weak());
-                    if ui
-                        .add(Button::new("Copy link").small().disabled(link.is_empty()))
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(link.clone());
-                        self.set_message("Share link copied");
-                    }
-                });
-                let mut link_value = link;
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut link_value).hint_text("Share link"),
-                );
+                ui.label(RichText::new(status_text).small().weak());
+                if !link.is_empty() {
+                    ui.horizontal(|ui| {
+                        if ui.add(Button::new("Copy link").small()).clicked() {
+                            ui.ctx().copy_text(link.clone());
+                            self.set_message("Upload link copied");
+                        }
+                    });
+                    let mut link_value = link;
+                    ui.add_enabled(
+                        false,
+                        egui::TextEdit::singleline(&mut link_value).hint_text("Upload link"),
+                    );
+                }
             }
         }
     }
@@ -1901,9 +1985,9 @@ impl OuttakesApp {
                         ui.add(egui::TextEdit::multiline(&mut self.custom_games).desired_width(f32::INFINITY).desired_rows(2));
                     });
                     ui.add_space(10.0);
-                    GroupBox::new().title("Share (S3-compatible)").show(ui, |ui| {
+                    GroupBox::new().title("Upload (S3-compatible)").show(ui, |ui| {
                         ui.label(
-                            RichText::new("Share copies upload with static credentials. The public base URL serves the bucket path, for example a reverse proxy or tunnel.")
+                            RichText::new("Upload copies are encoded and stored with static credentials. The public base URL serves the bucket path, for example a reverse proxy or tunnel.")
                                 .small()
                                 .weak(),
                         );
@@ -2117,6 +2201,33 @@ fn format_playback_time(seconds: f64) -> String {
     format!("{}:{:02}", whole / 60, whole % 60)
 }
 
+fn parse_s3_setup_error(err: &str) -> Option<Vec<String>> {
+    if err.contains("invalid S3 endpoint") {
+        return Some(vec!["Endpoint URL".to_string()]);
+    }
+    let marker = "S3 share settings missing:";
+    let start = err.find(marker)? + marker.len();
+    let tail = err[start..].split('.').next().unwrap_or("").trim();
+    let fields: Vec<String> = tail
+        .split(',')
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .map(|field| match field {
+            "endpoint" => "Endpoint URL".to_string(),
+            "bucket" => "Bucket".to_string(),
+            "access key" => "Access key".to_string(),
+            "secret key" => "Secret key".to_string(),
+            "public base URL" => "Public base URL".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    if fields.is_empty() {
+        None
+    } else {
+        Some(fields)
+    }
+}
+
 fn preview_dimensions(width: i32, height: i32) -> Option<(u32, u32)> {
     if width <= 0 || height <= 0 {
         return None;
@@ -2219,6 +2330,23 @@ mod tests {
         let open = viewer_heights(688.0, true);
         assert!(open.tool_h >= 120.0);
         assert!(open.stage_h > open.tool_h);
+    }
+
+    #[test]
+    fn parses_s3_setup_errors() {
+        let err = "dbus: org.freedesktop.DBus.Error.Failed: S3 share settings missing: endpoint, bucket, access key, secret key, public base URL";
+        let fields = parse_s3_setup_error(err).unwrap();
+        assert_eq!(
+            fields,
+            vec![
+                "Endpoint URL",
+                "Bucket",
+                "Access key",
+                "Secret key",
+                "Public base URL"
+            ]
+        );
+        assert_eq!(parse_s3_setup_error("network down"), None);
     }
 
     #[test]

@@ -187,7 +187,7 @@ pub fn spawn_worker(ctx: egui::Context, init: Option<ClipView>) -> (Worker, Rece
                                         Some(c) => c.share_clip(&id, &preset).await.map_err(|e| e.to_string()),
                                         None => Err("Outtakes daemon is not connected".to_string()),
                                     };
-                                    let _ = thread_evt.send(UiEvent::Simple { label: "Share", result });
+                                    let _ = thread_evt.send(UiEvent::Simple { label: "Upload", result });
                                     ctx.request_repaint();
                                 }
                                 ClientCommand::LoadSettings => {
