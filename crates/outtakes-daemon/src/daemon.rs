@@ -297,6 +297,15 @@ impl Daemon {
             }
             isolated
         };
+        {
+            let host = Arc::clone(&self.host);
+            let cfg = cfg.clone();
+            let cache = cache.clone();
+            let logf = Arc::clone(&self.logf);
+            tokio::spawn(async move {
+                play_chime(host.as_ref(), &cfg, &cache, |msg| logf(msg)).await;
+            });
+        }
         if let Err(err) =
             wait_for_finalized_file(self.host.as_ref(), &raw, Duration::ZERO, Duration::ZERO).await
         {
@@ -367,12 +376,6 @@ impl Daemon {
             state.last_clip_error.clear();
         }
         self.log(format!("clip saved: {final_name} ({:.1}s)", info.duration));
-        let host = Arc::clone(&self.host);
-        let cfg = cfg.clone();
-        let logf = Arc::clone(&self.logf);
-        tokio::spawn(async move {
-            play_chime(host.as_ref(), &cfg, &cache, |msg| logf(msg)).await;
-        });
     }
 
     pub async fn settings(&self) -> SettingsView {
