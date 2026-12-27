@@ -67,7 +67,7 @@ impl S3Uploader {
             },
             bucket: cfg.bucket.clone(),
             prefix: cfg.prefix.trim_matches('/').to_string(),
-            public_base_url: cfg.public_base_url.trim_end_matches('/').to_string(),
+            public_base_url: crate::config::normalize_public_base_url(&cfg.public_base_url),
             path_style: cfg.path_style,
             access_key: secrets.s3_access_key.clone(),
             secret_key: secrets.s3_secret_key.clone(),
@@ -109,7 +109,7 @@ impl S3Uploader {
         Ok(())
     }
 
-    pub fn object_key(&self, clip_id: &str, active_file: &str, preset: &str) -> String {
+    pub fn object_key(&self, active_file: &str, preset: &str) -> String {
         let stem = Path::new(active_file)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -118,15 +118,13 @@ impl S3Uploader {
         if !self.prefix.is_empty() {
             parts.push(self.prefix.trim_matches('/').to_string());
         }
-        let file = format!(
-            "{}.mp4",
-            crate::slugify(&format!(
-                "{}-{}",
-                crate::slugify(&stem),
-                crate::slugify(preset)
-            ))
-        );
-        parts.push(crate::slugify(clip_id));
+        let stem = crate::slugify(&stem);
+        let preset = crate::slugify(preset);
+        let file = if preset.is_empty() {
+            format!("{stem}.mp4")
+        } else {
+            format!("{stem}-{preset}.mp4")
+        };
         parts.push(file);
         parts.join("/")
     }
@@ -274,14 +272,10 @@ mod tests {
             s3_secret_key: "b".to_string(),
         };
         let uploader = S3Uploader::new(&cfg, &secrets).unwrap();
-        let key = uploader.object_key(
-            "Outtakes_2026-12-14_19-30-00_Overwatch-2",
-            "Outtakes_2026-12-14_19-30-00_Overwatch-2_v2.mp4",
-            "good",
-        );
+        let key = uploader.object_key("Outtakes_2026-12-14_19-30-00_Overwatch-2_v2.mp4", "good");
         assert_eq!(
             key,
-            "clips/Outtakes-2026-12-14-19-30-00-Overwatch-2/Outtakes-2026-12-14-19-30-00-Overwatch-2-v2-good.mp4"
+            "clips/Outtakes-2026-12-14-19-30-00-Overwatch-2-v2-good.mp4"
         );
         assert_eq!(
             uploader.public_url("clips/a b/c.mp4"),
@@ -306,6 +300,26 @@ mod tests {
         assert_eq!(
             already_virtual.object_url("clips/a.mp4").unwrap().as_str(),
             "https://my-bucket-hash.t3.storageapi.dev/clips/a.mp4"
+        );
+
+        let short_cfg = S3Config {
+            endpoint: "https://s3.example.com".to_string(),
+            region: "us-east-1".to_string(),
+            bucket: "clips".to_string(),
+            prefix: String::new(),
+            public_base_url: "outtakes.zanca.dev/".to_string(),
+            path_style: true,
+        };
+        let short = S3Uploader::new(&short_cfg, &secrets).unwrap();
+        let file = "Outtakes_2026-12-27_00-13-30_Helldivers-2_v2.mp4";
+        let key = short.object_key(file, "small");
+        assert_eq!(
+            key,
+            "Outtakes-2026-12-27-00-13-30-Helldivers-2-v2-small.mp4"
+        );
+        assert_eq!(
+            short.public_url(&key),
+            "https://outtakes.zanca.dev/Outtakes-2026-12-27-00-13-30-Helldivers-2-v2-small.mp4"
         );
     }
 }

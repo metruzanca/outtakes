@@ -88,7 +88,7 @@ Outtakes live in `~/Videos/Outtakes` by default (editable in Settings). Each cli
 - The sidecar stores `id`, `title`, `game`, `tags`, `tracks`, versions, duration, dimensions and share records. Changing title, game or tags does not rename the MP4.
 - Trims create `_vN.mp4` files and keep earlier versions hidden from the library; use the Versions control to restore an older one.
 - Deleting a clip removes all its versions, its sidecar, its share copies, and cached thumbnails after confirmation.
-- Share copies are cached under `shares/<clip-id>/<preset>.mp4`, excluded from library scanning. If the active version and preset are unchanged, Share reuses the cached file and uploads it without re-encoding.
+- Share copies are cached under `shares/<clip-id>/<preset>.mp4`, excluded from library scanning. If the active version and preset are unchanged, Upload reuses the cached file without re-encoding.
 
 ### Share settings
 
@@ -98,10 +98,10 @@ Configure in Settings:
 - Path-style URLs (on by default; turn off for buckets that use virtual-hosted-style URLs, such as newer Railway Storage Buckets)
 - Region (default `us-east-1`)
 - Bucket and path prefix
-- Public base URL, for example `https://media.example.com`
+- Public base URL, for example `https://media.example.com` (missing schemes are saved with `https://`)
 - Access key and secret key (stored in `~/.config/outtakes/secrets.json`, mode `0600`)
 
-Share uses S3 requests signed with AWS Signature Version 4, in path-style or virtual-hosted-style form. The object key is `<prefix>/<clip-id>/<version>-<preset>.mp4`. The resulting link is `<public base URL>/<object key>`, so the bucket or object must be publicly readable at that base URL. For a private bucket, point the public base URL at a signing redirect service such as `share-proxy/` (see its README). The proxy streams the video response so direct links play in browsers and Discord can embed them.
+Uploads use S3 requests signed with AWS Signature Version 4, in path-style or virtual-hosted-style form. The object key is `<prefix>/<filename>-<preset>.mp4`, without a clip-id directory. The resulting link is `<public base URL>/<object key>`, so the bucket or object must be publicly readable at that base URL. For a private bucket, point the public base URL at a signing redirect service such as `share-proxy/` (see its README). The proxy streams the video response so direct links play in browsers and Discord can embed them.
 
 ## Paths
 

@@ -297,17 +297,26 @@ impl Config {
         self.share.s3.endpoint = self.share.s3.endpoint.trim().to_string();
         self.share.s3.bucket = self.share.s3.bucket.trim().to_string();
         self.share.s3.prefix = self.share.s3.prefix.trim().trim_matches('/').to_string();
-        self.share.s3.public_base_url = self
-            .share
-            .s3
-            .public_base_url
-            .trim()
-            .trim_end_matches('/')
-            .to_string();
+        self.share.s3.public_base_url = normalize_public_base_url(&self.share.s3.public_base_url);
         self.sound.volume = self.sound.volume.clamp(0.0, 1.0);
         for game in &mut self.games.custom {
             *game = normalize_custom_game(game.clone());
         }
+    }
+}
+
+/// Trims a public base URL and gives it an explicit scheme so pasted links work.
+pub(crate) fn normalize_public_base_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with("//") {
+        format!("https:{trimmed}")
+    } else if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
     }
 }
 
@@ -522,6 +531,23 @@ pub fn save_secrets(secrets: &Secrets) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_base_url_gets_an_explicit_scheme() {
+        assert_eq!(
+            normalize_public_base_url("outtakes.zanca.dev/"),
+            "https://outtakes.zanca.dev"
+        );
+        assert_eq!(
+            normalize_public_base_url("http://localhost:8080/"),
+            "http://localhost:8080"
+        );
+        assert_eq!(
+            normalize_public_base_url("//cdn.example.com"),
+            "https://cdn.example.com"
+        );
+        assert_eq!(normalize_public_base_url("  "), "");
+    }
 
     #[test]
     fn copy_missing_tree_preserves_existing_files() {

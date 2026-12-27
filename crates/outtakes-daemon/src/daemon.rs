@@ -646,9 +646,23 @@ impl Daemon {
                 }
             }
         };
+        let uploader = match S3Uploader::new(&cfg.share.s3, &sec) {
+            Ok(uploader) => uploader,
+            Err(err) => {
+                let _ = self
+                    .update_share(id, preset, |_, r| {
+                        r.status = "error".to_string();
+                        r.error = err.clone();
+                    })
+                    .await;
+                return;
+            }
+        };
+        let key = uploader.object_key(&meta.active_file, preset);
+        let expected_url = uploader.public_url(&key);
         let rec = meta.shares.get(preset).cloned().unwrap_or_default();
         let valid_copy = share_copy_current(&clips_dir, &meta, &rec);
-        if rec.status == "done" && !rec.url.is_empty() && valid_copy {
+        if rec.status == "done" && !rec.url.is_empty() && valid_copy && rec.url == expected_url {
             return;
         }
         let mut effective_rec = rec.clone();
@@ -717,26 +731,15 @@ impl Daemon {
             .update_share(id, preset, |_, r| {
                 r.status = "uploading".to_string();
                 r.error.clear();
+                r.url.clear();
+                r.uploaded_at.clear();
             })
             .await
         {
             self.log(format!("share {id}/{preset}: {err}"));
             return;
         }
-        let uploader = match S3Uploader::new(&cfg.share.s3, &sec) {
-            Ok(uploader) => uploader,
-            Err(err) => {
-                let _ = self
-                    .update_share(id, preset, |_, r| {
-                        r.status = "error".to_string();
-                        r.error = err.clone();
-                    })
-                    .await;
-                return;
-            }
-        };
         let share_abs = clips_dir.join(&effective_rec.path);
-        let key = uploader.object_key(&meta.id, &meta.active_file, preset);
         match uploader.put_file(&share_abs, &key).await {
             Ok(url) => {
                 let _ = self
