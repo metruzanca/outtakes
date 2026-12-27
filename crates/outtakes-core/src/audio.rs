@@ -1,5 +1,8 @@
 use crate::config::{AudioConfig, ExtraTrack, sanitize_app_name};
 
+/// PipeWire application name Discord uses for voice call audio.
+const DISCORD_VOICE_APP: &str = "WEBRTC VoiceEngine";
+
 /// One GSR audio source track before the derived mix is added.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackSpec {
@@ -38,13 +41,27 @@ pub fn build_audio_tracks(cfg: &AudioConfig) -> Vec<TrackSpec> {
         });
     }
     if cfg.discord_enabled {
-        let mut app = sanitize_app_name(&cfg.discord_app);
-        if app.is_empty() {
-            app = "discord".to_string();
+        let mut parts = vec!["name:Discord".to_string()];
+        let mut apps = Vec::new();
+        let primary = sanitize_app_name(&cfg.discord_app);
+        let primary = if primary.is_empty() {
+            "discord".to_string()
+        } else {
+            primary
+        };
+        apps.push(primary);
+        if !apps
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(DISCORD_VOICE_APP))
+        {
+            apps.push(DISCORD_VOICE_APP.to_string());
+        }
+        for app in apps {
+            parts.push(format!("app:{app}"));
         }
         tracks.push(TrackSpec {
             name: "Discord".to_string(),
-            arg: format!("name:Discord|app:{app}"),
+            arg: parts.join("|"),
         });
     }
     for extra in &cfg.extra_tracks {
@@ -127,7 +144,29 @@ mod tests {
         let tracks = build_audio_tracks(&cfg);
         assert_eq!(tracks[0].arg, "name:Mic|default_input");
         assert!(tracks[1].arg.contains("name:Game|app-inverse:discord"));
-        assert_eq!(tracks[2].arg, "name:Discord|app:discord");
+        assert_eq!(
+            tracks[2].arg,
+            "name:Discord|app:discord|app:WEBRTC VoiceEngine"
+        );
+    }
+
+    #[test]
+    fn discord_track_aliases_voice_stream_once() {
+        let cfg = AudioConfig {
+            discord_app: "vesktop".to_string(),
+            ..Default::default()
+        };
+        let tracks = build_audio_tracks(&cfg);
+        assert_eq!(
+            tracks[2].arg,
+            "name:Discord|app:vesktop|app:WEBRTC VoiceEngine"
+        );
+        let cfg = AudioConfig {
+            discord_app: "webrtc voiceengine".to_string(),
+            ..Default::default()
+        };
+        let tracks = build_audio_tracks(&cfg);
+        assert_eq!(tracks[2].arg, "name:Discord|app:webrtc voiceengine");
     }
 
     #[test]
