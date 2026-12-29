@@ -1,5 +1,8 @@
 # Outtakes
 
+<img width="1180" height="760" alt="image" src="https://github.com/user-attachments/assets/ec440faf-0ae3-4e63-9ae2-38f024308cb4" />
+
+
 Instant-replay game clipping for Linux with multi-track audio, non-destructive trim, and S3-compatible sharing.
 
 Press **F9** while playing to save the last 30 seconds. Outtakes runs a native Rust egui window plus a tray daemon, keeps `gpu-screen-recorder` recording the full display in a 2 minute replay buffer, and stops recording when you quit from the tray.
