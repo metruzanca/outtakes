@@ -1,5 +1,7 @@
 # Outtakes
 
+> **Outtakes is archived.** Development continues in [Killcam](https://github.com/metruzanca/killcam), a Blood rewrite with compatible clips, settings, and existing shared links. See the [Killcam README](https://github.com/metruzanca/killcam#readme) for install and migration instructions.
+
 <img width="1180" height="760" alt="image" src="https://github.com/user-attachments/assets/ec440faf-0ae3-4e63-9ae2-38f024308cb4" />
 
 
